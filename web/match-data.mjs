@@ -5,7 +5,14 @@ export function shares(h,a){h=numeric(h);a=numeric(a);if(h===null||a===null||h<0
 export function momentumPoints(root){return [...new Map((root?.main?.data||[]).filter(p=>typeof p.minute==='number'&&Number.isFinite(p.minute)&&p.minute>=0&&p.minute<=150&&typeof p.value==='number'&&Number.isFinite(p.value)).map(p=>[p.minute,{minute:p.minute,value:p.value}])).values()].sort((a,b)=>a.minute-b.minute);}
 const extra={top_stats:'核心数据',shots:'射门',passes:'传球',defence:'防守',defense:'防守',yellow_cards:'黄牌',red_cards:'红牌',duels:'对抗',discipline:'纪律',big_chance:'绝佳机会',big_chance_missed_title:'错失绝佳机会',accurate_passes:'准确传球',corners:'角球',fouls:'犯规',offsides:'越位',total_shots:'射门',ShotsOnTarget:'射正',BallPossesion:'控球率',expected_goals:'预期进球 xG',shots_off_target:'射偏',blocked_shots:'射门被封堵',shots_inside_box:'禁区内射门',shots_outside_box:'禁区外射门',keeper_saves:'门将扑救',duel_won:'赢得对抗',aerials_won:'争顶成功',ground_duels_won:'地面对抗成功',accurate_crosses:'准确传中',accurate_long_balls:'准确长传',throw_ins:'界外球',tackles_succeeded:'抢断成功',clearances:'解围',interceptions:'拦截',recoveries:'夺回球权',touches_opp_box:'对方禁区触球'};
 const title=s=>coreStats.find(([key])=>key===s.key)?.[1]||extra[s.key]||label(s.key,s.title);
-function row(s){const h=s.stats?.[0],a=s.stats?.[1],ratio=shares(s.rawStats?.[0]?.value??h,s.rawStats?.[1]?.value??a);return `<div class="compare-row"><div><b class="home-value">${esc(h??'—')}</b><span>${esc(title(s))}</span><b class="away-value">${esc(a??'—')}</b></div>${ratio?`<div class="compare-bars"><i style="width:${ratio[0]}%"></i><i style="width:${ratio[1]}%"></i></div>`:'<div class="compare-bars" aria-hidden="true"></div>'}</div>`;}
+function valueLabel(key,value){
+ const number=numeric(value);
+ if(number===null)return value??'—';
+ if(key==='BallPossesion'||key==='possessionPct')return number+'%';
+ if(key==='expected_goals')return number.toFixed(2);
+ return value;
+}
+function row(s){const h=s.stats?.[0],a=s.stats?.[1],ratio=shares(s.rawStats?.[0]?.value??h,s.rawStats?.[1]?.value??a);return `<div class="compare-row"><div><b class="home-value">${esc(valueLabel(s.key,h))}</b><span>${esc(title(s))}</span><b class="away-value">${esc(valueLabel(s.key,a))}</b></div>${ratio?`<div class="compare-bars"><i style="width:${ratio[0]}%"></i><i style="width:${ratio[1]}%"></i></div>`:'<div class="compare-bars" aria-hidden="true"></div>'}</div>`;}
 const periodNames={All:'全场',FirstHalf:'上半场',SecondHalf:'下半场',ExtraFirstHalf:'加时上半场',ExtraSecondHalf:'加时下半场'};
 const coreStats=[
  ['BallPossesion','控球率',['possessionPct']],
