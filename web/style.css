@@ -37,3 +37,38 @@ body[data-page=schedule] header{position:sticky;top:0;z-index:4;background:var(-
 .schedule-scope{position:sticky;top:64px;z-index:3;background:var(--bg);padding:6px 0}
 
 .crest-missing{display:inline-grid;place-content:center;font-size:10px;line-height:1.2;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:6px;white-space:normal}
+.schedule-filters{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0;
+}
+.schedule-filters label{
+ position:relative;display:flex;justify-content:center;gap:5px;padding:6px 2px;min-height:44px;
+ border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--muted);
+ font-size:12px;white-space:nowrap;cursor:pointer;
+}
+.schedule-filters input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.schedule-filters svg{width:15px;height:15px;flex:none}
+.schedule-filters label:has(input:checked){background:var(--selected);color:var(--accent);border-color:var(--accent)}
+.schedule-filters label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+#primary-button{display:grid;place-items:center}
+#primary{display:flex;align-items:center;justify-content:center}
+#team-picker{max-width:640px}
+.team-picker-header{
+ position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:space-between;
+ background:var(--bg);border-bottom:1px solid var(--line);padding-bottom:8px;
+}
+.team-picker-header h2{margin:0}
+.team-picker-header button,.team-option button{font-size:12px}
+.team-group{margin:15px 0;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:15px}
+.team-group h3{margin:0;color:var(--accent);font-size:13px}
+.team-group p{margin:10px 0 0;font-size:13px}
+.team-option{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 6px;padding:4px 0}
+.team-option+.team-option{border-top:1px solid var(--line)}
+.team-option-name{display:flex;align-items:center;gap:7px;flex:1;min-width:90px;padding:4px 0;text-align:left;border:0;background:transparent}
+.team-option-name span{overflow-wrap:anywhere}
+.team-option-name .crest{width:24px;height:24px;flex:none}
+.team-option-actions{display:flex;align-items:center;justify-content:flex-end;gap:3px;flex-wrap:wrap;margin-left:auto}
+.team-option-actions button{padding:4px 6px}
+.team-query{width:100%;margin:8px 0 12px}
+#score-parts{min-height:1.5em}
+.period-tabs{min-height:52px;justify-content:safe center}
+.match-statistics .data-card{margin-top:10px}

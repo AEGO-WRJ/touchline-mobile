@@ -14,7 +14,8 @@ export function inScheduleWindow(match,date,now=Date.now()){
  return (match.state==='post'&&day>=shiftDay(date,-2)&&day<date)||(match.state==='in'&&day>=shiftDay(date,-2)&&day<date);
 }
 export function move(ids,id,offset){const result=[...ids],i=result.indexOf(id),j=i+Math.sign(offset);if(i>=0&&j>=0&&j<result.length){result.splice(i,1);result.splice(j,0,id);}return result;}
-export function select(matches,p={}){return [...new Map(matches.filter(m=>(p.scheduleScope!=='club'||!isNational(m.league))&&(p.scheduleScope!=='national'||isNational(m.league))&&(!isNational(m.league)||p.national!==false)&&(!p.league||p.league==='all'||p.league===m.league||(p.league==='national'&&isNational(m.league)))&&(!p.live||m.state==='in')&&(!p.onlyFavorites||[m.home.id,m.away.id].some(id=>p.favorites.includes(id)))).map(m=>[m.id,m])).values()].sort((a,b)=>a.time-b.time||a.id.localeCompare(b.id));}
+export const followsTeam=(prefs,id)=>prefs.primaryTeam===id||!!prefs.favorites?.includes(id);
+export function select(matches,p={}){return [...new Map(matches.filter(m=>(p.scheduleScope!=='club'||!isNational(m.league))&&(p.scheduleScope!=='national'||isNational(m.league))&&(!isNational(m.league)||p.national!==false)&&(!p.league||p.league==='all'||p.league===m.league||(p.league==='national'&&isNational(m.league)))&&(!p.live||m.state==='in')&&(!p.onlyFavorites||[m.home.id,m.away.id].some(id=>followsTeam(p,id)))).map(m=>[m.id,m])).values()].sort((a,b)=>a.time-b.time||a.id.localeCompare(b.id));}
 export function schedule(root,league){
  if(!Array.isArray(root.events))throw Error('赛程暂不可用');
  return root.events.flatMap(e=>{const c=e.competitions?.[0],h=c?.competitors?.find(x=>x.homeAway==='home'),a=c?.competitors?.find(x=>x.homeAway==='away');if(!h||!a||!e.id||!Number.isFinite(Date.parse(e.date)))return [];

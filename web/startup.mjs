@@ -42,7 +42,7 @@ export function startSplash(){
  let closed=false;const close=()=>{if(closed)return;closed=true;clearTimeout(timer);cover.remove();};
  let timer=setTimeout(close,reduced?500:2600);cover.querySelector('button').onclick=close;
  let prefs;try{prefs=JSON.parse(localStorage.getItem('preferences')||'{}');}catch{prefs={};}
- const id=prefs?.favorites?.[0];if(!/^\d+$/.test(String(id||'')))return;
+ const id=Object.hasOwn(prefs||{},'primaryTeam')?prefs.primaryTeam:prefs?.favorites?.[0];if(!/^\d+$/.test(String(id||'')))return;
  fetch('catalog.json').then(r=>r.json()).then(c=>{if(closed)return;const team=c.teams.find(t=>String(t.Id)===String(id));if(team){cover.querySelector('h2').textContent=c.names[team.Name]||team.Name;cover.querySelector('.startup-brand').textContent='我的主队';}}).catch(()=>{});
  const img=new Image();img.alt='主队队徽';img.className='startup-crest';img.src='crest-'+id+'.png';
  img.onload=()=>{if(closed)return;try{

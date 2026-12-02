@@ -1,6 +1,6 @@
 import {isGoalEvent,mountEvents} from './match-events.mjs';
 import {cachedRound,needsRound,saveRounds} from './round-cache.mjs';
-import {comparison,mountMatchData} from './match-data.mjs';
+import {mountMatchData} from './match-data.mjs';
 import {createInfo} from './info.mjs';
 import {version,palettes,releaseInfo,theme} from './appearance.mjs';
 import {scheduleLeagues as leagues,enabledLeagues,isNational,nationalNames,dayKey,shiftDay,inScheduleWindow,schedule,board,select,move,roundOf,squad,applyRatings,pitchPlayers,onPitch,sameFixture} from './domain.mjs';
@@ -13,20 +13,50 @@ const localCrests=new Set(catalog.badges||catalog.teams.map(t=>String(t.Id)));
 const crestURL=(url,teamId='')=>{const id=teamId||String(url||'').match(/\/([0-9]+)[.]png(?:[?].*)?$/)?.[1];return window.Touchline&&localCrests.has(id)?'crest-'+id+'.png':url;};
 const crest=(url,size='',teamId='')=>/^https:\/\/a\.espncdn\.com\//.test(url||'')?`<img class="crest ${size}" src="${esc(crestURL(url,teamId))}" alt="" loading="lazy">`:'';
 document.addEventListener('error',e=>{if(e.target.matches('img.crest')){const fallback=document.createElement('span');fallback.className=e.target.className+' crest-missing';fallback.setAttribute('role','img');fallback.setAttribute('aria-label','队徽暂缺');fallback.textContent='队徽暂缺';e.target.replaceWith(fallback);}else if(e.target.tagName==='IMG')e.target.style.visibility='hidden';},true);
-const defaults={favorites:[],onlyFavorites:false,onlyGoals:false,national:true,scheduleScope:'all',cups:true,live:false,league:'all',goalAlerts:true,mode:'dark',palette:'green',teamIcon:false,backgroundAlerts:false,subscriptions:[],infoFollows:[]};let prefs;try{prefs={...defaults,...JSON.parse(localStorage.getItem('preferences')||'{}')};if(!Array.isArray(prefs.favorites))prefs.favorites=[];}catch{prefs={...defaults};}
+const defaults={primaryTeam:null,favorites:[],onlyFavorites:false,onlyGoals:false,national:true,scheduleScope:'all',cups:true,live:false,league:'all',goalAlerts:true,mode:'dark',palette:'green',teamIcon:false,backgroundAlerts:false,subscriptions:[],infoFollows:[]};let prefs;
+try {
+ const stored=JSON.parse(localStorage.getItem('preferences')||'{}');
+ prefs={...defaults,...stored};
+ const known=new Set(catalog.teams.map(t=>t.Id));
+ const ids=Array.isArray(prefs.favorites)?[...new Set(prefs.favorites.map(String).filter(id=>known.has(id)))]:[];
+ const primary=String(Object.hasOwn(stored,'primaryTeam')?stored.primaryTeam:ids[0]);
+ prefs.primaryTeam=known.has(primary)?primary:null;
+ prefs.favorites=ids.filter(id=>id!==prefs.primaryTeam);
+}catch{prefs={...defaults};}
 if(prefs.league==='national'){prefs.scheduleScope='national';prefs.league='all';}
 let page='schedule',date=dayKey(Date.now()),followToday=true,pendingToday=true,matches=[],controller,detailController,currentMatch,teams=[],starting=false,active=true,sequence=0,timer;
 const boardCache=new Map(),priorScores=new Map();
-const save=()=>{applyAppearance();try{localStorage.setItem('preferences',JSON.stringify(prefs));}catch{$('#notice').textContent='设置保存失败，请检查手机存储空间';}};
+const save=()=>{applyAppearance();primary();try{localStorage.setItem('preferences',JSON.stringify(prefs));}catch{$('#notice').textContent='设置保存失败，请检查手机存储空间';}};
 const leagueName=id=>leagues.find(l=>l[0]===id)?.[1]||id;
 const clock=t=>new Date(t).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
 const statNames={wonCorners:'角球',totalShots:'射门',shotPct:'射正率',penaltyKickGoals:'点球进球',penaltyKickShots:'点球次数',accuratePasses:'准确传球',totalPasses:'传球',passPct:'传球成功率',accurateCrosses:'准确传中',totalCrosses:'传中',crossPct:'传中成功率',totalLongBalls:'长传',accurateLongBalls:'准确长传',longballPct:'长传成功率',blockedShots:'封堵射门',effectiveTackles:'成功抢断',totalTackles:'抢断',tacklePct:'抢断成功率',interceptions:'拦截',effectiveClearance:'有效解围',totalClearance:'解围',possessionPct:'控球率',shotsSummary:'射门',shotsTotal:'射门',shotsOnTarget:'射正',foulsCommitted:'犯规',yellowCards:'黄牌',redCards:'红牌',offsides:'越位',corners:'角球',saves:'扑救',goals:'进球',goalAssists:'助攻',totalPass:'传球',accuratePass:'准确传球',minutesPlayed:'出场分钟'};
-function primary(){if(prefs.teamIcon)native('setTeamIcon',{id:prefs.favorites[0]||''});const t=catalog.teams.find(t=>t.Id===prefs.favorites[0]);$('#primary').innerHTML=t?crest(t.Logo):'';}
+let appliedIcon;
+function primary(){
+ const id=prefs.teamIcon?prefs.primaryTeam||'':'';
+ if(appliedIcon!==id){
+  if(appliedIcon!==undefined||prefs.teamIcon)native('setTeamIcon',{id});
+  appliedIcon=id;
+ }
+ const t=catalog.teams.find(t=>t.Id===prefs.primaryTeam);
+ const button=$('#primary-button');
+ if(button.dataset.team===(t?.Id||''))return;
+ button.dataset.team=t?.Id||'';
+ button.setAttribute('aria-label',t?'选择主队和关注球队，当前主队 '+name(t.Name):'选择主队和关注球队');
+ $('#primary').innerHTML=t?crest(t.Logo):'☆';
+}
 const info=createInfo({catalog,name,prefs,save,refresh:()=>refresh(),subscribe:bindSubscriptions,subscriptions:subscriptionRows});
 function setPage(p){info.stop();page=p;if(p==='schedule'&&followToday)pendingToday=true;document.body.dataset.page=p;window.scrollTo(0,0);controller?.abort();$('#detail').close();detailController?.abort();currentMatch=null;for(const b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.dataset.page===p);render();refresh();}
 function render(){document.body.dataset.page=page;applyAppearance();primary();if(page==='schedule')renderSchedule();if(page==='boards')info.boardShell();if(page==='discover')info.discover();if(page==='favorites')renderFavorites();if(page==='settings')renderSettings();}
+const filterIcons={
+ national:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 0 0 18 15 15 0 0 0 0-18Z"/>',
+ only:'<path d="m12 3 2.7 5.6 6.3.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.5l6.3-.9Z"/>',
+ live:'<path d="M2 12h4l3-6 5 12 3-6h5"/>'
+};
+function scheduleFilter(id,title,checked,icon=id){
+ return `<label><input id="${id}" type="checkbox" ${checked?'checked':''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${filterIcons[icon]}</svg><span>${title}</span></label>`;
+}
 function renderSchedule(){
- $('#main').innerHTML=`<div class="segmented schedule-scope" aria-label="比赛类型">${[['all','全部'],['club','俱乐部'],['national','国家队']].map(([id,title])=>`<button data-schedule-scope="${id}" class="${prefs.scheduleScope===id?'active':''}">${title}</button>`).join('')}</div><div class="toolbar"><button id="prev" aria-label="前一天">‹</button><input aria-label="赛程日期" id="date" type="date" value="${date}"><button id="next" aria-label="后一天">›</button><button id="today">今天</button></div><div class="chips" ${prefs.scheduleScope==='national'?'hidden':''}><button data-league="all" class="${prefs.league==='all'?'active':''}">全部</button>${enabledLeagues({...prefs,league:'all'}).filter(l=>!isNational(l[0])).map(l=>`<button data-league="${l[0]}" class="${prefs.league===l[0]?'active':''}">${l[1]}</button>`).join('')}</div><div class="toolbar"><label><input id="national-toggle" type="checkbox" ${prefs.national?'checked':''}>国家队比赛</label><label><input id="only" type="checkbox" ${prefs.onlyFavorites?'checked':''}>只看关注</label><label><input id="live" type="checkbox" ${prefs.live?'checked':''}>进行中</label></div>${date===dayKey(Date.now())?'<p class="source muted">按北京时间保留今天及前两天的完场比赛</p>':''}<section id="matches"></section>`;
+ $('#main').innerHTML=`<div class="segmented schedule-scope" aria-label="比赛类型">${[['all','全部'],['club','俱乐部'],['national','国家队']].map(([id,title])=>`<button data-schedule-scope="${id}" class="${prefs.scheduleScope===id?'active':''}">${title}</button>`).join('')}</div><div class="toolbar"><button id="prev" aria-label="前一天">‹</button><input aria-label="赛程日期" id="date" type="date" value="${date}"><button id="next" aria-label="后一天">›</button><button id="today">今天</button></div><div class="chips" ${prefs.scheduleScope==='national'?'hidden':''}><button data-league="all" class="${prefs.league==='all'?'active':''}">全部</button>${enabledLeagues({...prefs,league:'all'}).filter(l=>!isNational(l[0])).map(l=>`<button data-league="${l[0]}" class="${prefs.league===l[0]?'active':''}">${l[1]}</button>`).join('')}</div><div class="schedule-filters" role="group" aria-label="赛程筛选">${scheduleFilter('national-toggle','国家队比赛',prefs.national,'national')}${scheduleFilter('only','只看关注',prefs.onlyFavorites)}${scheduleFilter('live','进行中',prefs.live)}</div>${date===dayKey(Date.now())?'<p class="source muted">按北京时间保留今天及前两天的完场比赛</p>':''}<section id="matches"></section>`;
  document.querySelectorAll('[data-schedule-scope]').forEach(b=>b.onclick=()=>{prefs.scheduleScope=b.dataset.scheduleScope;prefs.league='all';if(prefs.scheduleScope==='national')prefs.national=true;save();renderSchedule();refresh();});
  $('#prev').onclick=()=>changeDate(shiftDay(date,-1));$('#next').onclick=()=>changeDate(shiftDay(date,1));$('#today').onclick=()=>changeDate(dayKey(Date.now()));$('#date').onchange=e=>{if(e.target.value)changeDate(e.target.value);};
  document.querySelectorAll('[data-league]').forEach(b=>b.onclick=()=>{prefs.league=b.dataset.league;save();renderSchedule();refresh();});
@@ -35,7 +65,7 @@ function renderSchedule(){
 function scoreURL(id,day){return 'https://site.api.espn.com/apis/site/v2/sports/soccer/'+id+'/scoreboard?dates='+day.replaceAll('-','')+'&limit=100';}
 function cachedSchedule(){const result=[];for(const l of enabledLeagues(prefs))for(let i=date===dayKey(Date.now())?-3:-1;i<7;i++){const item=peek(scoreURL(l[0],shiftDay(date,i)));if(item)try{result.push(...schedule(item.value,l[0]).map(m=>({...m,stale:true})));}catch{}}return select(result).filter(m=>inScheduleWindow(m,date));}
 function changeDate(d){followToday=d===dayKey(Date.now());pendingToday=followToday;date=d;matches=[];renderSchedule();refresh();}
-function renderMatches(){if(page!=='schedule')return;for(const m of matches)m.round ||=cachedRound(m)?.round||'';const list=select(matches,prefs).filter(m=>!pendingToday||dayKey(m.time)>=date);let last='',anchored=false;let markup=list.map(m=>{const day=dayKey(m.time),heading=last===day?'':`<h3 class="section-date">${day===dayKey(Date.now())?'今天 · ':''}${day}</h3>`;last=day;let anchor='';if(followToday&&!anchored&&day>=date){anchored=true;anchor='<div class="today-future"><div id="today-anchor"></div>'+(day>date?'<h3 class="section-date">今天</h3><p class="muted">今天暂无符合条件的比赛</p>':'');}return anchor+heading+`<button class="card match" data-match="${m.id}"><div class="meta"><span>${leagueName(m.league)} · ${esc(m.round||(isNational(m.league)?'国家队':'轮次待提供'))}</span><span class="${m.state==='in'?'live':''}">${esc(m.status)}</span></div><div class="sides"><span class="team">${crest(m.home.logo,'',m.home.id)}${esc(name(m.home.name))}</span><span><strong class="score ${m.state==='in'?'live':''}">${m.state==='pre'?'VS':esc(m.home.score)+' : '+esc(m.away.score)}</strong><small style="display:block">${m.timeValid?clock(m.time):'时间待定'}</small></span><span class="team">${crest(m.away.logo,'',m.away.id)}${esc(name(m.away.name))}</span></div></button>`;}).join('')||`<p class="empty">${prefs.onlyFavorites&&!prefs.favorites.length?'先去「关注」添加球队':'当前条件下暂无比赛'}</p>`;if(anchored)markup+='</div>';if(followToday&&!anchored)markup+='<div class="today-future"><div id="today-anchor"></div><h3 class="section-date">今天</h3><p class="muted">今天暂无符合条件的比赛</p></div>';const target=$('#matches');if(target._matchMarkup===markup)return;const visible=[...target.querySelectorAll('[data-match]')].find(el=>el.getBoundingClientRect().bottom>0),key=visible?.dataset.match,top=visible?.getBoundingClientRect().top;target._matchMarkup=markup;target.innerHTML=markup;if(key&&!pendingToday){const replacement=target.querySelector('[data-match="'+key+'"]');if(replacement)window.scrollBy(0,replacement.getBoundingClientRect().top-top);}document.querySelectorAll('[data-match]').forEach(b=>b.onclick=()=>openMatch(matches.find(m=>m.id===b.dataset.match)));}
+function renderMatches(){if(page!=='schedule')return;for(const m of matches)m.round ||=cachedRound(m)?.round||'';const list=select(matches,prefs).filter(m=>!pendingToday||dayKey(m.time)>=date);let last='',anchored=false;let markup=list.map(m=>{const day=dayKey(m.time),heading=last===day?'':`<h3 class="section-date">${day===dayKey(Date.now())?'今天 · ':''}${day}</h3>`;last=day;let anchor='';if(followToday&&!anchored&&day>=date){anchored=true;anchor='<div class="today-future"><div id="today-anchor"></div>'+(day>date?'<h3 class="section-date">今天</h3><p class="muted">今天暂无符合条件的比赛</p>':'');}return anchor+heading+`<button class="card match" data-match="${m.id}"><div class="meta"><span>${leagueName(m.league)} · ${esc(m.round||(isNational(m.league)?'国家队':'轮次待提供'))}</span><span class="${m.state==='in'?'live':''}">${esc(m.status)}</span></div><div class="sides"><span class="team">${crest(m.home.logo,'',m.home.id)}${esc(name(m.home.name))}</span><span><strong class="score ${m.state==='in'?'live':''}">${m.state==='pre'?'VS':esc(m.home.score)+' : '+esc(m.away.score)}</strong><small style="display:block">${m.timeValid?clock(m.time):'时间待定'}</small></span><span class="team">${crest(m.away.logo,'',m.away.id)}${esc(name(m.away.name))}</span></div></button>`;}).join('')||`<p class="empty">${prefs.onlyFavorites&&!prefs.primaryTeam&&!prefs.favorites.length?'先去「关注」添加球队':'当前条件下暂无比赛'}</p>`;if(anchored)markup+='</div>';if(followToday&&!anchored)markup+='<div class="today-future"><div id="today-anchor"></div><h3 class="section-date">今天</h3><p class="muted">今天暂无符合条件的比赛</p></div>';const target=$('#matches');if(target._matchMarkup===markup)return;const visible=[...target.querySelectorAll('[data-match]')].find(el=>el.getBoundingClientRect().bottom>0),key=visible?.dataset.match,top=visible?.getBoundingClientRect().top;target._matchMarkup=markup;target.innerHTML=markup;if(key&&!pendingToday){const replacement=target.querySelector('[data-match="'+key+'"]');if(replacement)window.scrollBy(0,replacement.getBoundingClientRect().top-top);}document.querySelectorAll('[data-match]').forEach(b=>b.onclick=()=>openMatch(matches.find(m=>m.id===b.dataset.match)));}
 async function loadLeague(id,signal,force){
  const start=date,data=[],lookback=start===dayKey(Date.now())?3:1;let index=0,stale=false;const utcToday=new Date().toISOString().slice(0,10);
  await Promise.all(Array.from({length:2},async()=>{while(index<7+lookback){const day=shiftDay(start,index++-lookback);const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${id}/scoreboard?dates=${day.replaceAll('-','')}&limit=100`;try{const ttl=day>=shiftDay(utcToday,-1)&&day<=utcToday?30000:day>utcToday?900000:21600000;const r=await cached(url,ttl,signal,force);stale ||=r.stale;data.push(...schedule(r.value,id).map(m=>({...m,stale:r.stale})));}catch(e){if(signal.aborted)throw e;stale=true;data.push(...matches.filter(m=>m.league===id&&new Date(m.time).toISOString().slice(0,10)===day).map(m=>({...m,stale:true})));}}}));
@@ -62,32 +92,176 @@ async function enrichRounds(snapshot,signal,force=false){
 }
 let followTab='teams',teamScope='all';
 function renderFavorites(){ $('#main').innerHTML='<div class="page-heading"><div><h2>我的关注</h2><p>常看的球队、球员与比赛</p></div></div><div class="segmented"><button data-follow-tab="teams">赛程球队</button><button data-follow-tab="profiles">资料收藏</button><button data-follow-tab="matches">比赛订阅</button></div><section id="follow-content"></section>';const show=()=>{document.querySelectorAll('[data-follow-tab]').forEach(b=>b.classList.toggle('active',b.dataset.followTab===followTab));if(followTab==='teams')renderTeamFavorites();else info.followCenter($('#follow-content'),followTab);};document.querySelectorAll('[data-follow-tab]').forEach(b=>b.onclick=()=>{followTab=b.dataset.followTab;show();});show();}
-function renderTeamFavorites(){ $('#follow-content').innerHTML='<p class="muted">首位球队显示在首页，可调整顺序。</p><div id="followed"></div><input id="search" type="search" placeholder="搜索中文或英文队名" aria-label="搜索球队" style="width:100%;margin-top:20px"><div class="chips"><button data-team-scope="all">全部</button><button data-team-scope="club">俱乐部</button><button data-team-scope="national">国家队</button></div><div id="team-search"></div>';const row=(t,followed)=>`<div class="row">${crest(t.Logo)}<div class="grow"><button class="text-link" data-local-team="${t.Id}">${esc(name(t.Name))} ›</button><small>${esc(t.Name)}</small></div>${followed?`<button data-up="${t.Id}" aria-label="上移">↑</button><button data-down="${t.Id}" aria-label="下移">↓</button>`:''}<button data-follow="${t.Id}">${followed?'取消':'关注'}</button></div>`;
- const fill=()=>{const q=$('#search').value.toLowerCase();$('#followed').innerHTML=prefs.favorites.map(id=>catalog.teams.find(t=>t.Id===id)).filter(Boolean).map(t=>row(t,true)).join('')||'<p class="muted">还没有关注球队</p>';$('#team-search').innerHTML=catalog.teams.filter(t=>(teamScope==='all'||(teamScope==='national')===!!t.National)&&!prefs.favorites.includes(t.Id)&&(!q||(name(t.Name)+' '+t.Name).toLowerCase().includes(q))).map(t=>row(t,false)).join('');document.querySelectorAll('[data-local-team]').forEach(b=>b.onclick=()=>info.localTeam(catalog.teams.find(t=>t.Id===b.dataset.localTeam)));document.querySelectorAll('[data-follow]').forEach(b=>b.onclick=()=>{const id=b.dataset.follow;prefs.favorites=prefs.favorites.includes(id)?prefs.favorites.filter(x=>x!==id):[...prefs.favorites,id];save();primary();fill();});for(const [key,offset]of [['up',-1],['down',1]])document.querySelectorAll('[data-'+key+']').forEach(b=>b.onclick=()=>{prefs.favorites=move(prefs.favorites,b.dataset[key],offset);save();primary();fill();});};document.querySelectorAll('[data-team-scope]').forEach(b=>{b.classList.toggle('active',b.dataset.teamScope===teamScope);b.onclick=()=>{teamScope=b.dataset.teamScope;document.querySelectorAll('[data-team-scope]').forEach(x=>x.classList.toggle('active',x===b));fill();};});$('#search').oninput=fill;fill();}
-function renderSettings(){ $('#main').innerHTML=`<h2>设置</h2><div class="setting"><button id="add-widget">添加桌面小组件</button><small>显示关注列表首位球队。约每 30 分钟更新，可手动刷新，省电限制可能延后。</small></div><div class="setting"><label>外观模式 <select id="mode">${[["dark","暗夜模式"],["light","白天模式"],["system","跟随系统"]].map(([k,v])=>`<option value="${k}" ${prefs.mode===k?"selected":""}>${v}</option>`).join("")}</select></label></div><div class="setting"><label>界面颜色 <select id="palette">${Object.entries(palettes).map(([k,v])=>`<option value="${k}" ${prefs.palette===k?"selected":""}>${v[0]}</option>`).join("")}</select></label></div><label class="setting"><input id="team-icon" type="checkbox" ${prefs.teamIcon?"checked":""}> 用主队队徽作为桌面图标中心<small>主队为关注列表首位球队。桌面图标更新可能稍有延迟。</small></label><div class="setting"><button id="check-update">检查更新</button><p id="update-status" role="status"></p><button id="get-update" hidden>下载新版安装包</button></div><label class="setting"><input id="cups" type="checkbox" ${prefs.cups?'checked':''}> 显示国内杯赛<small>足总杯、英联赛杯、德国杯、国王杯；欧冠始终保留。</small></label><label class="setting"><input id="alerts" type="checkbox" ${prefs.goalAlerts?'checked':''}> 浏览时提示进球与比分更正<small>仅 App 前台更新，不在后台持续耗电。</small></label><label class="setting"><input id="background-alerts" type="checkbox" ${prefs.backgroundAlerts?'checked':''}> 后台比赛提醒<small>只检查已订阅的比赛。约每 15 分钟检查开赛、比分与完场，系统省电可能延后；非实时推送。</small></label><p id="notification-status" role="status"></p><div class="setting"><strong>比赛数据缓存</strong><p id="cache-size">约 ${(cacheSize()/1048576).toFixed(2)} MB / 16 MB</p><button id="clear-cache">清理比赛数据缓存</button><small>包含赛程、轮次、榜单、资料、资讯与比赛详情；不含图片缓存和安装包内队徽。自动清理过期数据，保留关注与设置。</small><p id="cache-status" role="status"></p></div><div class="setting">看球 · Android ${version}<small>赛中每 30 秒检查；未开赛和已结束的比赛按状态低频更新，手动刷新可强制获取。榜单每 5 分钟检查。后台仅按提醒开关检查订阅比赛，返回先显示缓存。数据可能延迟或缺失。</small></div><p class="muted">赛程、比赛统计、英文资讯：ESPN<br>中文资讯：央视网 / 懂球帝（点击阅读原文）<br>评分、轮次、榜单与资料：FotMob<br>关注与设置保存在本机。</p>`;$('#add-widget').onclick=()=>native('addWidget',{});$('#background-alerts').onchange=e=>{prefs.backgroundAlerts=e.target.checked;save();syncSubscriptions(true);};native('notificationStatus',{});$('#mode').onchange=e=>{prefs.mode=e.target.value;save();};$('#palette').onchange=e=>{prefs.palette=e.target.value;save();};$('#team-icon').onchange=e=>{if(e.target.checked&&!prefs.favorites.length){e.target.checked=false;$('#notice').textContent='请先在关注页添加主队';return;}prefs.teamIcon=e.target.checked;save();native('setTeamIcon',{id:prefs.teamIcon?prefs.favorites[0]:''});};$('#check-update').onclick=checkUpdate;$('#clear-cache').onclick=async()=>{const button=$('#clear-cache'),status=$('#cache-status');button.disabled=true;controller?.abort();detailController?.abort();info.pause();try{await clearCache();matches=[];boardCache.clear();priorScores.clear();$('#cache-size').textContent='约 0.00 MB / 16 MB';status.textContent='已清理，关注和设置已保留';}catch{status.textContent='清理失败，请重试';}finally{button.disabled=false;}};$('#cups').onchange=e=>{prefs.cups=e.target.checked;if(!prefs.cups&&['eng.fa','eng.league_cup','ger.dfb_pokal','esp.copa_del_rey'].includes(prefs.league))prefs.league='all';save();};$('#alerts').onchange=e=>{prefs.goalAlerts=e.target.checked;save();};}
-let detailTab='data';
-function applyDetailTab(){for(const tab of ['data','lineup','preview']){document.querySelector('#'+tab+'-panel').hidden=detailTab!==tab;const button=document.querySelector('#view-'+tab);button.classList.toggle('active',detailTab===tab);button.onclick=()=>{detailTab=tab;applyDetailTab();};}}
-async function openMatch(m){currentMatch=m;starting=false;teams=[];detailTab='data';$('#detail').showModal();await loadDetail();}
-async function loadDetail(){const scrollTop=document.querySelector("#detail").scrollTop;detailController?.abort();detailController=new AbortController();const signal=detailController.signal,m=currentMatch;if(!m)return;let detailStale=!!m.stale;
- $('#detail-content').innerHTML=`<h2>${esc(name(m.home.name))} vs ${esc(name(m.away.name))}</h2><p class="muted">${leagueName(m.league)} · ${esc(m.round||(isNational(m.league)?'国家队':'轮次待提供'))} · ${clock(m.time)}</p><p id="detail-sync" class="source" role="status">数据按需更新</p><div class="toolbar"><button id="match-subscribe" ${m.state==='post'||m.time<Date.now()-86400000?'disabled':''}>${isSubscribed(m)?'已订阅 · 取消':'☆ 订阅比赛'}</button><button data-match-team="home">主队资料</button><button data-match-team="away">客队资料</button></div><small>后台提醒需在设置中开启，约每 15 分钟检查。</small><div id="score-parts"></div><h2>${esc(m.home.score)} : ${esc(m.away.score)} <small>${esc(m.status)}</small></h2><div class="chips"><button id="view-data">数据</button><button id="view-lineup">阵容</button><button id="view-preview">赛前/交锋</button></div><section id="data-panel"><div id="stats">${matchStats(m)}</div><div id="events"></div></section><section id="lineup-panel"><h3>阵容与球员</h3><div id="lineup">正在读取阵容…</div></section><section id="preview-panel"><p class="muted">正在读取交锋和伤停…</p></section>`;mountEvents($('#events'),only=>eventsHtml(m.events,only),prefs,save);applyDetailTab();$("#match-subscribe").onclick=e=>{toggleSubscription(m);e.target.textContent=isSubscribed(m)?"已订阅 · 取消":"☆ 订阅比赛";};document.querySelectorAll("[data-match-team]").forEach(b=>b.onclick=()=>{const t=m[b.dataset.matchTeam];info.localTeam({Name:t.name});});
- try{const r=await cached(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${m.id}`,30000,signal);teams=squad(r.value,m);if(signal.aborted)return;detailStale ||=r.stale;renderScoreParts(r.value,m);const competitors=r.value.boxscore?.teams||[];if(competitors.length===2){const h=competitors.find(t=>String(t.team?.id)===m.home.id),a=competitors.find(t=>String(t.team?.id)===m.away.id);if(h?.statistics&&a?.statistics)$('#stats').innerHTML=matchStats({...m,home:{...m.home,stats:h.statistics},away:{...m.away,stats:a.statistics}});}renderLineup('ESPN 阵容');
- const b=boardCache.get(m.league)||await leagueBoard(m.league,signal);const f=b.fixtures.filter(f=>sameFixture(f,m,name));if(f.length===1){const rating=await cached('https://www.fotmob.com/api/data/matchDetails?matchId='+f[0].id,30000,signal);applyRatings(teams,rating.value,m,f[0].id,name);if(!signal.aborted){detailStale ||=rating.stale||b.stale;renderLineup('FotMob 本场评分');const context=await info.matchExtras(rating.value,f[0].id,$('#preview-panel'));mountMatchData($('#stats'),rating.value,name(m.home.name),name(m.away.name),rating);if(context.events.length)mountEvents($('#events'),only=>info.eventHtml(context,only),prefs,save);}}else{renderLineup('本场评分暂不可用');$('#preview-panel').textContent='尚未匹配到本场交锋和伤停数据';}
- }catch(e){if(!signal.aborted){$('#preview-panel').textContent='部分比赛资料暂不可用，请稍后刷新';if(teams.length)renderLineup('部分数据暂不可用，缺失评分显示 —');else $('#lineup').textContent='阵容暂不可用，请稍后重新打开。';detailStale=true;}}finally{if(!signal.aborted&&$('#detail-sync'))$('#detail-sync').textContent=detailStale?'部分数据未更新，显示已保存内容':'数据按需更新（含缓存）';}
+function renderTeamFavorites(){renderTeamPicker($('#follow-content'));}
+function renderTeamPicker(target){
+ const quick=target.id==='team-picker-body';
+ const searchId=quick?'picker-search':'search',resultsId=quick?'picker-results':'team-search';
+ target.innerHTML=`<section data-team-group="primary" class="team-group"><h3>主队</h3><div data-team-list></div></section>
+ <section data-team-group="followed" class="team-group"><h3>关注球队</h3><div data-team-list></div></section>
+ <input id="${searchId}" class="team-query" type="search" placeholder="搜索中文或英文队名" aria-label="搜索球队">
+ <div class="chips team-types">${[['all','全部'],['club','俱乐部'],['national','国家队']].map(([id,title])=>`<button data-team-scope="${id}">${title}</button>`).join('')}</div>
+ <div id="${resultsId}"></div>`;
+ const search=target.querySelector('.team-query');
+ const actions=(t,group)=>{
+  const id=t.Id,star=`<button data-set-primary="${id}">设为主队</button>`;
+  if(group==='primary')return `<button data-unset-primary>移至关注</button>`;
+  if(group==='available')return star+`<button data-follow="${id}">关注</button>`;
+  const index=prefs.favorites.indexOf(id);
+  return star+`<button data-up="${id}" aria-label="上移 ${esc(name(t.Name))}" ${index===0?'disabled':''}>↑</button><button data-down="${id}" aria-label="下移 ${esc(name(t.Name))}" ${index===prefs.favorites.length-1?'disabled':''}>↓</button><button data-follow="${id}">取消</button>`;
+ };
+ const row=(t,group)=>`<div class="team-option"><button class="team-option-name" data-local-team="${t.Id}">${crest(t.Logo,'',t.Id)}<span>${esc(name(t.Name))}</span></button><div class="team-option-actions">${actions(t,group)}</div></div>`;
+ const fill=()=>{
+  const q=search.value.trim().toLowerCase();
+  const main=catalog.teams.find(t=>t.Id===prefs.primaryTeam);
+  target.querySelector('[data-team-group="primary"] [data-team-list]').innerHTML=main?row(main,'primary'):'<p class="muted">还未设置主队</p>';
+  target.querySelector('[data-team-group="followed"] [data-team-list]').innerHTML=prefs.favorites.map(id=>catalog.teams.find(t=>t.Id===id)).filter(Boolean).map(t=>row(t,'followed')).join('')||'<p class="muted">还没有关注球队</p>';
+  target.querySelector('#'+resultsId).innerHTML=catalog.teams.filter(t=>(teamScope==='all'||(teamScope==='national')===!!t.National)&&t.Id!==prefs.primaryTeam&&!prefs.favorites.includes(t.Id)&&(!q||(name(t.Name)+' '+t.Name).toLowerCase().includes(q))).map(t=>row(t,'available')).join('')||'<p class="muted">没有符合条件的球队</p>';
+  target.querySelectorAll('[data-team-scope]').forEach(b=>{
+   b.classList.toggle('active',b.dataset.teamScope===teamScope);
+   b.setAttribute('aria-pressed',b.dataset.teamScope===teamScope);
+  });
+ };
+ search.oninput=fill;
+ target.onclick=e=>{
+  const button=e.target.closest('button');
+  if(!button)return;
+  const data=button.dataset;
+  if(data.teamScope){teamScope=data.teamScope;fill();return;}
+  if(data.localTeam){
+   if($('#team-picker').open)$('#team-picker').close();
+   info.localTeam(catalog.teams.find(t=>t.Id===data.localTeam));
+   return;
+  }
+  if(data.setPrimary||'unsetPrimary' in data){
+   const id=data.setPrimary||null;
+   prefs.favorites=prefs.favorites.filter(i=>i!==id);
+   if(prefs.primaryTeam)prefs.favorites.unshift(prefs.primaryTeam);
+   prefs.primaryTeam=id;
+  }else if(data.follow){
+   prefs.favorites=prefs.favorites.includes(data.follow)?prefs.favorites.filter(id=>id!==data.follow):[...prefs.favorites,data.follow];
+  }else if(data.up||data.down){
+   prefs.favorites=move(prefs.favorites,data.up||data.down,data.up?-1:1);
+  }else return;
+  save();
+  fill();
+  renderMatches();
+ };
+ fill();
 }
-function matchStats(m){const keys=[...new Set([...m.home.stats,...m.away.stats].map(s=>s.name))];return comparison([{stats:keys.map(k=>({key:k,title:statNames[k]||k,stats:[m.home.stats.find(s=>s.name===k)?.displayValue,m.away.stats.find(s=>s.name===k)?.displayValue]}))}]);}
+function renderSettings(){ $('#main').innerHTML=`<h2>设置</h2><div class="setting"><button id="add-widget">添加桌面小组件</button><small>显示设为主队的球队。约每 30 分钟更新，可手动刷新，省电限制可能延后。</small></div><div class="setting"><label>外观模式 <select id="mode">${[["dark","暗夜模式"],["light","白天模式"],["system","跟随系统"]].map(([k,v])=>`<option value="${k}" ${prefs.mode===k?"selected":""}>${v}</option>`).join("")}</select></label></div><div class="setting"><label>界面颜色 <select id="palette">${Object.entries(palettes).map(([k,v])=>`<option value="${k}" ${prefs.palette===k?"selected":""}>${v[0]}</option>`).join("")}</select></label></div><label class="setting"><input id="team-icon" type="checkbox" ${prefs.teamIcon?"checked":""}> 用主队队徽作为桌面图标中心<small>在「关注」或主页的队徽入口设置主队。桌面图标更新可能稍有延迟。</small></label><div class="setting"><button id="check-update">检查更新</button><p id="update-status" role="status"></p><button id="get-update" hidden>下载新版安装包</button></div><label class="setting"><input id="cups" type="checkbox" ${prefs.cups?'checked':''}> 显示国内杯赛<small>足总杯、英联赛杯、德国杯、国王杯；欧冠始终保留。</small></label><label class="setting"><input id="alerts" type="checkbox" ${prefs.goalAlerts?'checked':''}> 浏览时提示进球与比分更正<small>仅 App 前台更新，不在后台持续耗电。</small></label><label class="setting"><input id="background-alerts" type="checkbox" ${prefs.backgroundAlerts?'checked':''}> 后台比赛提醒<small>只检查已订阅的比赛。约每 15 分钟检查开赛、比分与完场，系统省电可能延后；非实时推送。</small></label><p id="notification-status" role="status"></p><div class="setting"><strong>比赛数据缓存</strong><p id="cache-size">约 ${(cacheSize()/1048576).toFixed(2)} MB / 16 MB</p><button id="clear-cache">清理比赛数据缓存</button><small>包含赛程、轮次、榜单、资料、资讯与比赛详情；不含图片缓存和安装包内队徽。自动清理过期数据，保留关注与设置。</small><p id="cache-status" role="status"></p></div><div class="setting">看球 · Android ${version}<small>赛中每 30 秒检查；未开赛和已结束的比赛按状态低频更新，手动刷新可强制获取。榜单每 5 分钟检查。后台仅按提醒开关检查订阅比赛，返回先显示缓存。数据可能延迟或缺失。</small></div><p class="muted">赛程、英文资讯：ESPN<br>比赛统计：ESPN / FotMob<br>中文资讯：央视网 / 懂球帝（点击阅读原文）<br>评分、轮次、榜单与资料：FotMob<br>关注与设置保存在本机。</p>`;$('#add-widget').onclick=()=>native('addWidget',{});$('#background-alerts').onchange=e=>{prefs.backgroundAlerts=e.target.checked;save();syncSubscriptions(true);};native('notificationStatus',{});$('#mode').onchange=e=>{prefs.mode=e.target.value;save();};$('#palette').onchange=e=>{prefs.palette=e.target.value;save();};$('#team-icon').onchange=e=>{if(e.target.checked&&!prefs.primaryTeam){e.target.checked=false;$('#notice').textContent='请先在关注页添加主队';return;}prefs.teamIcon=e.target.checked;save();};$('#check-update').onclick=checkUpdate;$('#clear-cache').onclick=async()=>{const button=$('#clear-cache'),status=$('#cache-status');button.disabled=true;controller?.abort();detailController?.abort();info.pause();try{await clearCache();matches=[];boardCache.clear();priorScores.clear();$('#cache-size').textContent='约 0.00 MB / 16 MB';status.textContent='已清理，关注和设置已保留';}catch{status.textContent='清理失败，请重试';}finally{button.disabled=false;}};$('#cups').onchange=e=>{prefs.cups=e.target.checked;if(!prefs.cups&&['eng.fa','eng.league_cup','ger.dfb_pokal','esp.copa_del_rey'].includes(prefs.league))prefs.league='all';save();};$('#alerts').onchange=e=>{prefs.goalAlerts=e.target.checked;save();};}
+let detailTab='data',detailState;
+function applyDetailTab(){
+ for(const tab of ['data','lineup','preview']){
+  $('#'+tab+'-panel').hidden=detailTab!==tab;
+  const button=$('#view-'+tab);
+  button.classList.toggle('active',detailTab===tab);
+  button.setAttribute('aria-pressed',detailTab===tab);
+  button.onclick=()=>{detailTab=tab;applyDetailTab();};
+ }
+}
+function openMatch(m){
+ detailController?.abort();
+ currentMatch=m;
+ starting=false;
+ teams=[];
+ detailTab='data';
+ $('#detail-content').innerHTML=`<h2>${esc(name(m.home.name))} vs ${esc(name(m.away.name))}</h2><p id="detail-meta" class="muted"></p><p id="detail-sync" class="source" role="status">正在读取比赛数据…</p><div class="toolbar"><button id="match-subscribe"></button><button data-match-team="home">主队资料</button><button data-match-team="away">客队资料</button></div><small>后台提醒需在设置中开启，约每 15 分钟检查。</small><div id="score-parts"></div><h2><span id="detail-score"></span> <small id="detail-status"></small></h2><div class="chips"><button id="view-data">数据</button><button id="view-lineup">阵容</button><button id="view-preview">赛前/交锋</button></div><section id="data-panel"><div id="stats"></div><div id="events"></div></section><section id="lineup-panel"><h3>阵容与球员</h3><div id="lineup">正在读取阵容…</div></section><section id="preview-panel"><p class="muted">正在读取交锋和伤停…</p></section>`;
+ detailState={renderStats:mountMatchData($('#stats'),null,name(m.home.name),name(m.away.name))};
+ updateMatchHeader(m);
+ detailState.renderStats(null,matchStats(m));
+ mountEvents($('#events'),only=>eventsHtml(m.events,only),prefs,save);
+ applyDetailTab();
+ $('#match-subscribe').onclick=()=>{toggleSubscription(currentMatch);updateMatchHeader(currentMatch);};
+ document.querySelectorAll('[data-match-team]').forEach(b=>b.onclick=()=>info.localTeam({Name:m[b.dataset.matchTeam].name}));
+ $('#detail').showModal();
+ $('#detail').scrollTop=0;
+ void loadDetail();
+}
+function updateMatchHeader(m){
+ const fields={
+  '#detail-meta':leagueName(m.league)+' · '+(m.round||(isNational(m.league)?'国家队':'轮次待提供'))+' · '+(m.timeValid?clock(m.time):'时间待定'),
+  '#detail-score':m.state==='pre'?'VS':m.home.score+' : '+m.away.score,
+  '#detail-status':m.status,
+  '#match-subscribe':isSubscribed(m)?'已订阅 · 取消':'☆ 订阅比赛'
+ };
+ for(const [selector,value] of Object.entries(fields))if($(selector).textContent!==value)$(selector).textContent=value;
+ $('#match-subscribe').disabled=m.state==='post'||m.time<Date.now()-86400000;
+}
+async function matchFotMob(m,signal,force){
+ const board=boardCache.get(m.league)||await leagueBoard(m.league,signal);
+ const fixtures=board.fixtures.filter(f=>sameFixture(f,m,name));
+ if(fixtures.length!==1)return null;
+ const id=fixtures[0].id;
+ const rating=await cached('https://www.fotmob.com/api/data/matchDetails?matchId='+id,30000,signal,force);
+ applyRatings([],rating.value,m,id,name);
+ return {id,root:rating.value,stale:rating.stale||board.stale};
+}
+async function loadDetail(force=false){
+ const state=detailState,m=currentMatch;
+ if(!m||!$('#detail').open)return;
+ updateMatchHeader(m);
+ if(state.loading&&!detailController.signal.aborted&&!force)return;
+ detailController?.abort();
+ detailController=new AbortController();
+ const {signal}=detailController;
+ state.loading=true;
+ const [summary,rich]=await Promise.allSettled([
+  cached(`https://site.api.espn.com/apis/site/v2/sports/soccer/${m.league}/summary?event=${m.id}`,30000,signal,force),
+  matchFotMob(m,signal,force)
+ ]);
+ if(signal.aborted)return;
+ state.loading=false;
+ const latest=currentMatch;
+ const espn=summary.value?.value;
+ let espnStats=matchStats(latest);
+ if(espn&&String(espn.header?.id)===m.id){
+  renderScoreParts(espn,m);
+  const competitors=espn.boxscore?.teams||[];
+  const h=competitors.find(t=>String(t.team?.id)===m.home.id),a=competitors.find(t=>String(t.team?.id)===m.away.id);
+  if(h?.statistics?.length||a?.statistics?.length)espnStats=matchStats({...m,home:{stats:h?.statistics||[]},away:{stats:a?.statistics||[]}});
+  state.espn=espn;
+ }
+ const fotmob=rich.value;
+ state.rich=fotmob||state.rich;
+ state.renderStats(fotmob?.root,espnStats);
+ if(fotmob&&state.contextRoot!==fotmob.root){
+  state.contextRoot=fotmob.root;
+  state.context=info.matchExtras(fotmob.root,fotmob.id,$('#preview-panel'));
+ }else if(!state.context)$('#preview-panel').textContent=rich.status==='rejected'?'部分比赛资料暂不可用，请稍后刷新':'尚未匹配到本场交锋和伤停数据';
+ const context=state.context;
+ mountEvents($('#events'),only=>context?.events.length?info.eventHtml(context,only):eventsHtml(currentMatch.events,only),prefs,save);
+ if(state.espn){
+  const lineup=squad(state.espn,m);
+  if(state.rich)applyRatings(lineup,state.rich.root,m,state.rich.id,name);
+  const key=JSON.stringify(lineup),note=state.rich?'FotMob 本场评分':'ESPN 阵容';
+  if(key!==state.lineup||note!==state.lineupNote){state.lineup=key;state.lineupNote=note;teams=lineup;renderLineup(note);}
+ }else if(!state.lineup){
+  $('#lineup').innerHTML='<p>阵容暂不可用</p><button id="detail-refresh">重试</button>';
+  $('#detail-refresh').onclick=()=>loadDetail(true);
+ }
+ const stale=latest.stale||!espn||summary.value?.stale||rich.status==='rejected'||fotmob?.stale;
+ $('#detail-sync').textContent=stale?'部分数据暂未更新':'数据按需更新';
+}
+function matchStats(m){
+ const keys=[...new Set([...m.home.stats,...m.away.stats].map(s=>s.name))];
+ return keys.map(key=>({key,title:statNames[key]||key,stats:[m.home,m.away].map(t=>t.stats.find(s=>s.name===key)?.displayValue)}));
+}
 function eventsHtml(events,onlyGoals=false){return events.filter(x=>onlyGoals?isGoalEvent(x):x.scoringPlay||x.yellowCard||x.redCard||x.substitution).map(x=>`<div class="row"><small>${esc(x.clock?.displayValue)}</small><span class="grow">${x.scoringPlay?'⚽ '+(x.ownGoal?'乌龙球':x.penaltyKick?'点球':'进球'):x.redCard?'🟥 红牌':x.yellowCard?'🟨 黄牌':'⇄ 换人'} ${esc(x.athletesInvolved?.[0]?.displayName||'')}</span></div>`).join('')||`<p class="muted">${onlyGoals?'暂无进球事件':'暂无关键事件'}</p>`;}
 const playerName=p=>`${p.in?'<span class="up">↑</span> ':''}${p.out?'<span class="down">↓</span> ':''}${p.red?'🟥 ':''}${esc(p.name)}`;
 function renderLineup(note){if(!currentMatch||!$('#detail').open)return;$('#lineup').innerHTML=`<small>${esc(note)} · 站位为阵型示意</small><div class="toolbar"><button id="current" class="${starting?'':'active'}">当前在场</button><button id="starting" class="${starting?'active':''}">首发</button><button id="detail-refresh">刷新</button></div><div id="pitch" class="pitch"></div><div id="player-info"></div>${teams.map(t=>`<h3>${esc(name(t.name))} · ${esc(t.formation||'阵型待提供')}</h3>${t.players.map(p=>`<button class="row" style="width:100%;text-align:left;background:transparent;border-radius:0" data-player="${p.id}"><span>${esc(p.number||'—')}</span><span class="grow"><strong>${playerName(p)}</strong><small>${esc(p.position)} · ${onPitch(p)?'在场':p.starter?'首发':p.in?'已上场':'替补'}</small></span><b class="points">${p.rating?.toFixed(1)||'—'}</b></button>`).join('')}`).join('')||'<p>首发阵容尚未公布</p>'}`;
  for(const t of teams){const away=t.id===currentMatch.away.id;for(const p of pitchPlayers(t,starting)){const x=8+p.xy[0]*84,y=away?92-p.xy[1]*39:8+p.xy[1]*39;$('#pitch').insertAdjacentHTML('beforeend',`<button class="marker ${away?'away':''}" data-player="${p.id}" style="left:${x}%;top:${y}%"><b>${esc(p.number||'—')}</b><em>${p.rating?.toFixed(1)||'—'}</em><span>${playerName({...p,name:p.name.split(" ").slice(-1).join(" ")})}</span></button>`);}}
- $('#current').onclick=()=>{starting=false;renderLineup(note);};$('#starting').onclick=()=>{starting=true;renderLineup(note);};$('#detail-refresh').onclick=loadDetail;document.querySelectorAll('[data-player]').forEach(b=>b.onclick=()=>{const p=teams.flatMap(t=>t.players).find(p=>p.id===b.dataset.player);$('#player-info').innerHTML=`<div class="player-selected"><h3>${playerName(p)} · ${esc(p.number)}</h3><p>${esc(p.position)} · 本场评分 ${p.rating?.toFixed(1)||'—'}</p>${p.stats.map(s=>`<div class="row"><span class="grow">${esc(statNames[s.name]||s.displayName||s.name)}</span><b>${esc(s.displayValue??s.value??'—')}</b></div>`).join('')}${eventsHtml(p.events)}${p.fotmobId?`<button data-info-player="${p.fotmobId}">查看球员资料 ›</button>`:''}</div>`;info.bind($('#player-info'));$('#player-info').scrollIntoView({behavior:'smooth',block:'nearest'});});
+ $('#current').onclick=()=>{starting=false;renderLineup(note);};$('#starting').onclick=()=>{starting=true;renderLineup(note);};$('#detail-refresh').onclick=()=>loadDetail(true);document.querySelectorAll('[data-player]').forEach(b=>b.onclick=()=>{const p=teams.flatMap(t=>t.players).find(p=>p.id===b.dataset.player);$('#player-info').innerHTML=`<div class="player-selected"><h3>${playerName(p)} · ${esc(p.number)}</h3><p>${esc(p.position)} · 本场评分 ${p.rating?.toFixed(1)||'—'}</p>${p.stats.map(s=>`<div class="row"><span class="grow">${esc(statNames[s.name]||s.displayName||s.name)}</span><b>${esc(s.displayValue??s.value??'—')}</b></div>`).join('')}${eventsHtml(p.events)}${p.fotmobId?`<button data-info-player="${p.fotmobId}">查看球员资料 ›</button>`:''}</div>`;info.bind($('#player-info'));$('#player-info').scrollIntoView({behavior:'smooth',block:'nearest'});});
 }
 $('#close').onclick=()=>{$('#detail').close();detailController?.abort();currentMatch=null;};$('#detail').addEventListener('cancel',()=>{detailController?.abort();currentMatch=null;});document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>setPage(b.dataset.page));$('#open-search').onclick=()=>info.search();$('#refresh').onclick=()=>page==='discover'?info.discover(true):refresh(true);
 window.lifecycle=isActive=>{active=isActive;if(!active){info.pause();controller?.abort();detailController?.abort();clearTimeout(timer);}else{refresh(false);info.resume();if(currentMatch)loadDetail();}};document.addEventListener('visibilitychange',()=>window.lifecycle(!document.hidden));
-window.goBack=()=>{if(info.back())return true;if($('#detail').open){$('#close').click();return true;}if(page!=='schedule'){setPage('schedule');return true;}return false;};
+const teamPicker=$('#team-picker');
+$('#primary-button').onclick=()=>{renderTeamPicker($('#team-picker-body'));teamPicker.showModal();teamPicker.scrollTop=0;};
+$('[data-close-picker]').onclick=()=>teamPicker.close();
+window.goBack=()=>{if(info.back())return true;if(teamPicker.open){teamPicker.close();return true;}if($('#detail').open){$('#close').click();return true;}if(page!=='schedule'){setPage('schedule');return true;}return false;};
 render();refresh();
 
 const systemTheme=matchMedia('(prefers-color-scheme: dark)');systemTheme.addEventListener('change',()=>applyAppearance());
-function applyAppearance(){const t=theme(prefs,matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.mode=t.dark?'dark':'light';document.documentElement.style.setProperty('--green',t.accent);document.documentElement.style.setProperty('--accent',t.accent);native('appearance',{dark:t.dark,background:t.background});native('widget',{id:prefs.favorites[0]||'',dark:t.dark});}
+function applyAppearance(){const t=theme(prefs,matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.mode=t.dark?'dark':'light';document.documentElement.style.setProperty('--green',t.accent);document.documentElement.style.setProperty('--accent',t.accent);native('appearance',{dark:t.dark,background:t.background});native('widget',{id:prefs.primaryTeam||'',dark:t.dark});}
 async function checkUpdate(){const button=$('#check-update'),status=$('#update-status'),download=$('#get-update');button.disabled=true;download.hidden=true;status.textContent='正在检查…';try{const r=await request('https://api.github.com/repos/AEGO-WRJ/touchline-mobile/releases/latest');const release=releaseInfo(r);status.textContent=release?'发现新版 '+release.version:'已是最新版本 '+version;if(release){download.hidden=false;download.onclick=()=>native('openUpdate',{url:release.url});}}catch{status.textContent='检查失败，请稍后重试';}finally{button.disabled=false;}}
 
 function isSubscribed(m){return (prefs.subscriptions||[]).some(x=>x.id===m.id&&x.league===m.league);}
