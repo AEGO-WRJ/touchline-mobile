@@ -1,7 +1,16 @@
+import {publicPageFor,publicPageData} from './fotmob-pages.mjs';
 import {restore,persist,clearStore} from './cache-store.mjs';
 import {scheduleTTL,fresh,allFinal} from './cache-policy.mjs';
 const allowed=['site.api.espn.com','www.fotmob.com','data.fotmob.com','api.github.com','api.dongqiudi.com','api.cntv.cn'];
-export async function request(url,signal){const u=new URL(url);if(u.protocol!=='https:'||!allowed.includes(u.hostname))throw Error('无效的数据地址');const timeout=AbortSignal.timeout(18000);const combined=signal?AbortSignal.any([signal,timeout]):timeout;const response=await fetch('/api?url='+encodeURIComponent(url),{signal:combined});if(!response.ok)throw Error('数据连接失败 '+response.status);return response.json();}
+export async function request(url,signal){
+ const u=new URL(url);
+ if(u.protocol!=='https:'||!allowed.includes(u.hostname))throw Error('无效的数据地址');
+ const page=publicPageFor(u),timeout=AbortSignal.timeout(18000);
+ const combined=signal?AbortSignal.any([signal,timeout]):timeout;
+ const response=await fetch('/api?url='+encodeURIComponent(page||url),{signal:combined});
+ if(!response.ok)throw Error('数据连接失败 '+response.status);
+ return page?publicPageData(await response.text(),u):response.json();
+}
 const memory=new Map();let generation=0;
 function compact(url,value){
  if(url.includes('api.cntv.cn/'))return {data:{list:value.data?.list?.map(a=>({id:a.id,title:a.title,url:a.url,image:a.image,focus_date:a.focus_date}))}};
@@ -10,7 +19,7 @@ function compact(url,value){
  if(url.includes('/matchDetails?'))return {general:value.general,header:value.header,content:{lineup:value.content?.lineup,matchFacts:value.content?.matchFacts,h2h:value.content?.h2h,stats:value.content?.stats,momentum:value.content?.momentum}};
  if(url.includes('/leagues?'))return {details:value.details,fixtures:{allMatches:value.fixtures?.allMatches},table:value.table,allAvailableSeasons:value.allAvailableSeasons,playoff:value.playoff,stats:{players:value.stats?.players?.map(s=>({name:s.name,header:s.header,fetchAllUrl:s.fetchAllUrl})),teams:value.stats?.teams?.map(s=>({name:s.name,header:s.header,fetchAllUrl:s.fetchAllUrl}))}};
  if(url.includes('/teams?'))return {details:value.details,overview:{venue:value.overview?.venue},squad:value.squad,fixtures:value.fixtures,transfers:value.transfers,history:value.history};
- if(url.includes('/playerData?'))return {id:value.id,name:value.name,primaryTeam:value.primaryTeam,positionDescription:value.positionDescription,playerInformation:value.playerInformation,birthDate:value.birthDate,injuryInformation:value.injuryInformation,mainLeague:value.mainLeague,firstSeasonStats:{statsSection:value.firstSeasonStats?.statsSection},careerHistory:value.careerHistory,initialMatchesPage:value.initialMatchesPage};
+ if(url.includes('/playerData?'))return {id:value.id,name:value.name,primaryTeam:value.primaryTeam,positionDescription:value.positionDescription,playerInformation:value.playerInformation,birthDate:value.birthDate,injuryInformation:value.injuryInformation,mainLeague:value.mainLeague,firstSeasonStats:{statsSection:value.firstSeasonStats?.statsSection},careerHistory:value.careerHistory,initialMatchesPage:value.initialMatchesPage,recentMatches:value.recentMatches};
  if(url.includes('/news?'))return {articles:value.articles?.map(a=>({id:a.id,headline:a.headline,published:a.published,links:{web:a.links?.web},images:a.images?.slice(0,1)}))};
  if(url.includes('api.dongqiudi.com/'))return {next:value.next,articles:value.articles?.map(a=>({id:a.id,title:a.title,category:a.category,channel:a.channel,is_business_ad:a.is_business_ad,is_redirect_h5:a.is_redirect_h5,thumb:a.thumb,show_time:a.show_time,published_at:a.published_at,created_at:a.created_at,secondary_category:a.secondary_category}))};
  return value;

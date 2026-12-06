@@ -108,7 +108,7 @@ public final class MainActivity extends Activity {
                         if(resource==0)return error(404);
                         return new WebResourceResponse("image/png",null,getResources().openRawResource(resource));
                     }
-                    if(path.contains("..")||path.contains("/")||!Arrays.asList("index.html","style.css","app.mjs","domain.mjs","transport.mjs","appearance.mjs","cache-policy.mjs","cache-store.mjs","info-model.mjs","info.mjs","news-model.mjs","news.mjs","match-data.mjs","match-events.mjs","round-cache.mjs","startup.mjs","catalog.json").contains(path))return error(404);
+                    if(path.contains("..")||path.contains("/")||!Arrays.asList("index.html","style.css","app.mjs","domain.mjs","transport.mjs","fotmob-pages.mjs","appearance.mjs","cache-policy.mjs","cache-store.mjs","info-model.mjs","info.mjs","news-model.mjs","news.mjs","match-data.mjs","match-events.mjs","round-cache.mjs","startup.mjs","catalog.json").contains(path))return error(404);
                     String mime=path.endsWith(".mjs")?"text/javascript":path.endsWith(".css")?"text/css":path.endsWith(".json")?"application/json":"text/html";
                     Map<String,String> headers=new HashMap<>();
                     headers.put("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://a.espncdn.com https://images.fotmob.com https://*.qunliao.info https://*.img.cctvpic.com; connect-src 'self'; object-src 'none'; base-uri 'none'");
@@ -129,25 +129,58 @@ public final class MainActivity extends Activity {
             decor.setSystemUiVisibility((decor.getSystemUiVisibility() & ~light) | (dark ? 0 : light));
         }
     }
+    private boolean isFotMobPage(URL url) {
+        return "https".equals(url.getProtocol()) && "www.fotmob.com".equals(url.getHost())
+                && url.getUserInfo() == null && (url.getPort() == -1 || url.getPort() == 443)
+                && url.getPath().matches("/(?:leagues/[0-9]+/overview|teams/[0-9]+/overview|players/[0-9]+|match/[0-9]+)(?:/[a-zA-Z0-9_-]+)?/?");
+    }
     private WebResourceResponse api(String address) throws Exception {
         if(!active||address==null)return error(503);
         URL url=new URL(address);
+        boolean page=isFotMobPage(url);
         boolean update=url.getHost().equals("api.github.com")&&url.getPath().equals("/repos/AEGO-WRJ/touchline-mobile/releases/latest");
         boolean news=(url.getHost().equals("api.dongqiudi.com")&&url.getPath().matches("/app/tabs/web/[0-9]+[.]json"))||(url.getHost().equals("api.cntv.cn")&&url.getPath().equals("/newList/getMixListByPageId"));
-        if(!"https".equals(url.getProtocol())||(!update&&!news&&!Arrays.asList("site.api.espn.com","www.fotmob.com","data.fotmob.com").contains(url.getHost()))||url.getUserInfo()!=null)return error(403);
-        if(!slots.tryAcquire(18,TimeUnit.SECONDS))return error(503);
-        HttpURLConnection c=null;
+        boolean json=url.getHost().equals("site.api.espn.com")||url.getHost().equals("data.fotmob.com");
+        if(!"https".equals(url.getProtocol())||(!page&&!update&&!news&&!json)||url.getUserInfo()!=null)return error(403);
+        if(!slots.tryAcquire(8,TimeUnit.SECONDS))return error(503);
         try {
-            if(!active)return error(503);
-            c=(HttpURLConnection)url.openConnection();connections.add(c);
-            c.setConnectTimeout(12000);c.setReadTimeout(18000);c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent","TouchlineMobile/1.4");c.setRequestProperty("Accept","application/json");c.setRequestProperty("Accept-Encoding","gzip");
-            if(c.getResponseCode()!=200)return error(503);
-            InputStream stream=c.getInputStream();if("gzip".equalsIgnoreCase(c.getContentEncoding()))stream=new GZIPInputStream(stream);
-            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-            try(InputStream input=stream){byte[] buffer=new byte[8192];int n;while((n=input.read(buffer))!=-1){if(!active||bytes.size()+n>16000000)return error(503);bytes.write(buffer,0,n);}}
-            return new WebResourceResponse("application/json","UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(bytes.toByteArray()));
-        } finally {if(c!=null){connections.remove(c);c.disconnect();}slots.release();}
+            for(int hop=0;hop<3&&active;hop++){
+                HttpURLConnection c=(HttpURLConnection)url.openConnection();
+                connections.add(c);
+                try{
+                    c.setConnectTimeout(6500);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);
+                    c.setRequestProperty("User-Agent","TouchlineMobile/1.11.1");
+                    c.setRequestProperty("Accept",page?"text/html":"application/json");
+                    c.setRequestProperty("Accept-Encoding","gzip");
+                    int status=c.getResponseCode();
+                    if(page&&status>=301&&status<=308){
+                        String location=c.getHeaderField("Location");
+                        if(location==null)return error(502);
+                        URL next=new URL(url,location);
+                        if(!isFotMobPage(next))return error(502);
+                        url=next;
+                        continue;
+                    }
+                    if(status!=200)return error(status>=400&&status<600?status:502);
+                    InputStream stream=c.getInputStream();
+                    if("gzip".equalsIgnoreCase(c.getContentEncoding()))stream=new GZIPInputStream(stream);
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    try(InputStream input=stream){
+                        byte[] buffer=new byte[8192];int n;
+                        while((n=input.read(buffer))!=-1){
+                            if(!active||bytes.size()+n>16000000)return error(503);
+                            bytes.write(buffer,0,n);
+                        }
+                    }
+                    // The WebView receives public HTML as text only. It is never navigated to this response.
+                    return new WebResourceResponse(page?"text/plain":"application/json","UTF-8",200,"OK",
+                            Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(bytes.toByteArray()));
+                }finally{
+                    connections.remove(c);c.disconnect();
+                }
+            }
+            return error(503);
+        }finally{slots.release();}
     }
     private WebResourceResponse error(int status) {return new WebResourceResponse("application/json","UTF-8",status,"Unavailable",Collections.emptyMap(),new ByteArrayInputStream("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8)));}
     private void switchIcon(String id) {

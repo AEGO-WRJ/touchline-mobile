@@ -72,3 +72,6 @@ body[data-page=schedule] header{position:sticky;top:0;z-index:4;background:var(-
 #score-parts{min-height:1.5em}
 .period-tabs{min-height:52px;justify-content:safe center}
 .match-statistics .data-card{margin-top:10px}
+.detail-sync-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.detail-sync-row p{margin:0}
+.detail-sync-row button{padding:4px 10px;min-width:44px;min-height:44px}

@@ -2,8 +2,8 @@ import {isGoalEvent,mountEvents} from './match-events.mjs';
 import {mountMatchData} from './match-data.mjs';
 import {createNews} from './news.mjs';
 import {cached,request,native} from './transport.mjs';
-import {leagues,dayKey,leaders,normalize,followsTeam} from './domain.mjs';
-import {validId,textValue,label,eventLabel,searchResults,teamProfile,playerProfile,matchContext,competition} from './info-model.mjs';
+import {leagues,scheduleLeagues,dayKey,leaders,normalize,followsTeam} from './domain.mjs';
+import {validId,textValue,label,eventLabel,teamProfile,playerProfile,matchContext,competition} from './info-model.mjs';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const empty=text=>`<p class="empty">${esc(text||'数据源暂未提供')}</p>`;
 const dateText=t=>Number.isFinite(Date.parse(t))?new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'时间待定';
@@ -19,7 +19,7 @@ export function createInfo({catalog,name,prefs,save,refresh,subscribe,subscripti
  const followStore=()=>{if(!Array.isArray(prefs.infoFollows))prefs.infoFollows=[];return prefs.infoFollows;};
  const followed=(type,id)=>followStore().some(x=>x.type===type&&String(x.id)===String(id));
  const follow=(type,id,title)=>`<button data-info-follow="${type}:${id}" data-title="${esc(title)}">${followed(type,id)?'已关注 · 取消':'＋ 关注'}</button>`;
- function bind(root){root.querySelectorAll('[data-info-team]').forEach(b=>b.onclick=()=>team(b.dataset.infoTeam));root.querySelectorAll('[data-info-player]').forEach(b=>b.onclick=()=>player(b.dataset.infoPlayer));root.querySelectorAll('[data-info-match]').forEach(b=>b.onclick=()=>fmMatch(b.dataset.infoMatch));root.querySelectorAll('[data-info-league]').forEach(b=>b.onclick=()=>league(b.dataset.infoLeague,b.dataset.title));root.querySelectorAll('[data-info-follow]').forEach(b=>b.onclick=()=>{const [type,id]=b.dataset.infoFollow.split(':');if(followed(type,id))prefs.infoFollows=followStore().filter(x=>!(x.type===type&&String(x.id)===id));else prefs.infoFollows=[...followStore(),{type,id,name:b.dataset.title}].slice(-200);save();b.textContent=followed(type,id)?'已关注 · 取消':'＋ 关注';});}
+ function bind(root){root.querySelectorAll('[data-catalog-team]').forEach(b=>b.onclick=()=>localTeam(catalog.teams.find(t=>t.Id===b.dataset.catalogTeam)));root.querySelectorAll('[data-info-team]').forEach(b=>b.onclick=()=>team(b.dataset.infoTeam));root.querySelectorAll('[data-info-player]').forEach(b=>b.onclick=()=>player(b.dataset.infoPlayer));root.querySelectorAll('[data-info-match]').forEach(b=>b.onclick=()=>fmMatch(b.dataset.infoMatch));root.querySelectorAll('[data-info-league]').forEach(b=>b.onclick=()=>league(b.dataset.infoLeague,b.dataset.title));root.querySelectorAll('[data-info-follow]').forEach(b=>b.onclick=()=>{const [type,id]=b.dataset.infoFollow.split(':');if(followed(type,id))prefs.infoFollows=followStore().filter(x=>!(x.type===type&&String(x.id)===id));else prefs.infoFollows=[...followStore(),{type,id,name:b.dataset.title}].slice(-200);save();b.textContent=followed(type,id)?'已关注 · 取消':'＋ 关注';});}
  function close(){ctrl?.abort();stop();history=[];route=null;dialog.close();const list=$('#info-followed');if(list){list.innerHTML=followStore().map(resultRow).join('')||'<p class="muted">暂无资料关注</p>';bind(list);}}
  $('#profile-refresh').onclick=()=>{if(route)show(route,false,true);};$('#profile-close').onclick=close;dialog.addEventListener('cancel',close);$('#profile-back').onclick=()=>{if(history.length){const previous=history.pop();show(previous,false);}else close();};
  async function show(next,push=true,force=false){const keep=route===next&&next.keepMatchView&&!!$('#fm-match-data');if(push&&route)history.push(route);route=next;ctrl?.abort();ctrl=new AbortController();const signal=ctrl.signal;if(!dialog.open)dialog.showModal();if(!keep){body().innerHTML='<p class="empty">正在读取资料…</p>';dialog.scrollTop=0;}try{await next(signal,force);}catch(e){if(!signal.aborted&&!keep){body().innerHTML=empty('暂时无法获取资料，请稍后重试')+'<button id="profile-retry">重试</button>';$('#profile-retry').onclick=()=>show(next,false);}}}
@@ -75,7 +75,44 @@ export function createInfo({catalog,name,prefs,save,refresh,subscribe,subscripti
   return show(load);
  }
  function matchExtras(root,id,target){const c=matchContext(root,id);target.innerHTML=contextHtml(c);bind(target);return c;}
- async function localTeam(t){return show(async (signal,force)=>{const r=await request('https://www.fotmob.com/api/data/search/suggest?term='+encodeURIComponent(t.Name),signal),candidates=searchResults(r).filter(x=>x.type==='team'&&normalize(name(x.name))===normalize(name(t.Name)));if(signal.aborted)return;if(candidates.length===1){route=null;return team(candidates[0].id);}body().innerHTML=`<h2>选择球队</h2>${searchResults(r).filter(x=>x.type==='team').map(resultRow).join('')||empty('未找到球队资料')}`;bind(body());});}
+ async function findFotMobTeam(t,signal){
+  const local=catalog.teams.find(x=>x.Id===t.Id||normalize(name(x.Name))===normalize(name(t.Name)));
+  const league=scheduleLeagues.find(([key,,id])=>key===(local?.League||t.League)&&id);
+  if(!league)return null;
+  const response=await cached('https://www.fotmob.com/api/data/leagues?id='+league[2],300000,signal);
+  const data=competition(response.value,league[2]);
+  const expected=[t.Name,t.ShortName,local?.Name].filter(Boolean).map(n=>normalize(name(n)));
+  const sides=[...data.groups.flatMap(g=>g.rows),...data.fixtures.flatMap(f=>[f.home,f.away])];
+  const ids=new Set(sides.filter(x=>x&&validId(x.id)&&[x.name,x.shortName].filter(Boolean).some(n=>expected.includes(normalize(name(n))))).map(x=>String(x.id)));
+  return ids.size===1?[...ids][0]:null;
+ }
+ function localTeam(t){
+  if(!t)return;
+  return show(async signal=>{
+   const id=await findFotMobTeam(t,signal);
+   if(signal.aborted)return;
+   if(id){route=null;return team(id);}
+   body().innerHTML=empty('暂未匹配到这支球队的资料');
+  });
+ }
+ async function searchPlayers(query,signal){
+  const url='https://site.api.espn.com/apis/common/v3/search?type=player&limit=8&query='+encodeURIComponent(query);
+  const root=await request(url,signal);
+  const entries=(root.items||[]).filter(x=>x.sport==='soccer'&&x.displayName).slice(0,4);
+  const results=await Promise.all(entries.map(async entry=>{
+   try{
+    const club=entry.teamRelationships?.find(x=>x.type==='team')?.core;
+    if(!club)return null;
+    const id=await findFotMobTeam({Id:String(club.id),Name:club.displayName,ShortName:club.shortDisplayName,League:entry.league},signal);
+    if(!id||signal.aborted)return null;
+    const r=await cached('https://www.fotmob.com/api/data/teams?id='+id,1800000,signal);
+    const t=teamProfile(r.value,id);
+    const players=t.squad.flatMap(g=>g.members||[]).filter(p=>validId(p.id)&&normalize(p.name)===normalize(entry.displayName));
+    return players.length===1?{type:'player',id:String(players[0].id),name:players[0].name,teamName:t.name}:null;
+   }catch{return null;}
+  }));
+  return [...new Map(results.filter(Boolean).map(x=>[x.id,x])).values()];
+ }
  function resultRow(x){return `<button class="row info-link" data-info-${x.type}="${x.id}" data-title="${esc(x.name)}">${x.type!=='league'?img(x.type,x.id):'<span>🏆</span>'}<span class="grow"><strong>${esc(x.type==='player'?x.name:name(x.name))}</strong><small>${esc(({player:'球员',team:'球队',league:'赛事'})[x.type])}${x.teamName?' · '+esc(name(x.teamName)):''}</small></span><span>›</span></button>`;}
  function stop(){discoveryCtrl?.abort();clearTimeout(searchTimer);}
  function discover(force=false){newsFeed.render(force);}
@@ -83,7 +120,28 @@ export function createInfo({catalog,name,prefs,save,refresh,subscribe,subscripti
  function search(initial=''){return show(async signal=>{
   body().innerHTML='<h2>搜索</h2><form id="global-search"><div class="toolbar"><input id="global-query" type="search" placeholder="球队、球员、赛事" aria-label="全局搜索" maxlength="80"><button>搜索</button></div></form><small>支持中文球队名；球员可使用英文姓名。搜索词不保存。</small><div id="global-results"></div>';
   const input=$('#global-query'),target=$('#global-results');input.value=initial;input.focus();
-  const run=async()=>{discoveryCtrl?.abort();discoveryCtrl=new AbortController();const own=discoveryCtrl.signal,q=input.value.trim();if(!q){target.innerHTML='';return;}initial=q;target.innerHTML='<p class="empty">搜索中…</p>';const local=catalog.teams.filter(t=>(name(t.Name)+' '+t.Name).toLowerCase().includes(q.toLowerCase()));const query=local.length===1?local[0].Name:q;try{const r=await request('https://www.fotmob.com/api/data/search/suggest?term='+encodeURIComponent(query),AbortSignal.any([own,signal]));if(own.aborted||signal.aborted||!target.isConnected)return;target.innerHTML=searchResults(r).map(resultRow).join('')||empty('没有找到结果，可以尝试英文名称');bind(target);}catch{if(!own.aborted&&!signal.aborted&&target.isConnected)target.innerHTML=empty('搜索暂不可用，请重试');}};
+  const run=async()=>{
+   discoveryCtrl?.abort();
+   discoveryCtrl=new AbortController();
+   const own=discoveryCtrl.signal,q=input.value.trim();
+   if(!q){target.innerHTML='';return;}
+   initial=q;
+   const token=q.toLowerCase(),matches=value=>value.toLowerCase().includes(token);
+   const teams=catalog.teams.filter(t=>matches(name(t.Name)+' '+t.Name)).slice(0,15).map(t=>`<button class="row info-link" data-catalog-team="${t.Id}"><span class="grow"><strong>${esc(name(t.Name))}</strong><small>球队</small></span><span>›</span></button>`);
+   const competitions=leagues.filter(([,title])=>matches(title)).map(([,title,id])=>resultRow({type:'league',name:title,id}));
+   const local=[...teams,...competitions].join('');
+   target.innerHTML=local+'<div data-player-search><p class="muted">正在搜索球员…</p></div>';
+   bind(target);
+   const playerList=target.querySelector('[data-player-search]');
+   try{
+    const players=await searchPlayers(q,AbortSignal.any([own,signal]));
+    if(own.aborted||signal.aborted||!target.isConnected)return;
+    playerList.innerHTML=players.map(resultRow).join('')||(local?'':empty('未找到结果，可尝试英文姓名'));
+    bind(playerList);
+   }catch{
+    if(!own.aborted&&!signal.aborted&&target.isConnected)playerList.innerHTML=empty('暂时无法搜索球员，请重试');
+   }
+  };
   $('#global-search').onsubmit=e=>{e.preventDefault();clearTimeout(searchTimer);run();};input.oninput=()=>{clearTimeout(searchTimer);discoveryCtrl?.abort();searchTimer=setTimeout(run,450);};if(initial)run();
  });}
  function toggleSeasons(open){const el=$('#board-season');el.hidden=!open;$('#season-toggle').setAttribute('aria-expanded',String(open));if(open){const selected=el.querySelector('[aria-pressed="true"]');if(selected)el.scrollTop=Math.max(0,selected.offsetTop-(el.clientHeight-selected.offsetHeight)/2);}}
