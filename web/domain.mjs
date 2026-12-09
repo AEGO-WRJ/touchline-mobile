@@ -34,6 +34,7 @@ export function schedule(root,league,limitNational=true){
  const labels={STATUS_POSTPONED:'延期',STATUS_CANCELED:'取消',STATUS_SUSPENDED:'中断',STATUS_ABANDONED:'腰斩',STATUS_HALFTIME:'中场',STATUS_FINAL_PEN:'点球结束',STATUS_FINAL_AET:'加时结束'};
  return [{id:String(e.id),league,time:Date.parse(e.date),home:side(h),away:side(a),state:type.state,status:labels[type.name]||(type.state==='post'?'已结束':type.state==='in'?st.displayClock||'进行中':'未开始'),venue:c.venue?.fullName||'',events:c.details||[],timeValid:c.timeValid!==false}];});
 }
+export const teamScheduleURL=id=>'https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/'+id+'/schedule?fixture=true';
 export function upcomingTeamMatches(root,teamId,now=Date.now()){
  if(String(root.team?.id)!==String(teamId)||!Array.isArray(root.events))throw Error('球队赛程不匹配');
  const list=root.events.flatMap(event=>{

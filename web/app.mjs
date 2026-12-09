@@ -3,7 +3,7 @@ import {cachedRound,needsRound,saveRounds} from './round-cache.mjs';
 import {mountMatchData} from './match-data.mjs';
 import {createInfo} from './info.mjs';
 import {version,palettes,releaseInfo,theme} from './appearance.mjs';
-import {scheduleLeagues as leagues,enabledLeagues,isNational,nationalNames,dayKey,shiftDay,inScheduleWindow,schedule,board,select,move,roundOf,squad,applyRatings,pitchPlayers,onPitch,sameFixture} from './domain.mjs';
+import {scheduleLeagues as leagues,enabledLeagues,isNational,nationalNames,dayKey,shiftDay,inScheduleWindow,schedule,board,select,move,roundOf,squad,applyRatings,pitchPlayers,onPitch,sameFixture,teamScheduleURL,upcomingTeamMatches} from './domain.mjs';
 import {request,cached,native,peek,cacheSize,clearCache} from './transport.mjs';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const catalog=await (await fetch('catalog.json')).json();
@@ -58,17 +58,25 @@ function scheduleFilter(id,title,checked,icon=id){
  return `<label><input id="${id}" type="checkbox" ${checked?'checked':''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${filterIcons[icon]}</svg><span>${title}</span></label>`;
 }
 function renderSchedule(){
- $('#main').innerHTML=`<div class="segmented schedule-scope" aria-label="比赛类型">${[['all','全部'],['club','俱乐部'],['national','国家队']].map(([id,title])=>`<button data-schedule-scope="${id}" class="${prefs.scheduleScope===id?'active':''}">${title}</button>`).join('')}</div><div class="toolbar"><button id="prev" aria-label="前一天">‹</button><input aria-label="赛程日期" id="date" type="date" value="${date}"><button id="next" aria-label="后一天">›</button><button id="today">今天</button></div><div class="chips" ${prefs.scheduleScope==='national'?'hidden':''}><button data-league="all" class="${prefs.league==='all'?'active':''}">全部</button>${enabledLeagues({...prefs,league:'all'}).filter(l=>!isNational(l[0])).map(l=>`<button data-league="${l[0]}" class="${prefs.league===l[0]?'active':''}">${l[1]}</button>`).join('')}</div><div class="schedule-filters" role="group" aria-label="赛程筛选">${scheduleFilter('national-toggle','国家队比赛',prefs.national,'national')}${scheduleFilter('live','进行中',prefs.live)}${scheduleFilter('only','只看关注',prefs.onlyFavorites)}${scheduleFilter('both','双方都关注',prefs.onlyBothFavorites)}</div>${date===dayKey(Date.now())?'<p class="source muted">按北京时间保留今天及前两天的完场比赛</p>':''}<section id="matches"></section>`;
+ $('#main').innerHTML=`<div class="segmented schedule-scope" aria-label="比赛类型">${[['all','全部'],['club','俱乐部'],['national','国家队']].map(([id,title])=>`<button data-schedule-scope="${id}" class="${prefs.scheduleScope===id?'active':''}">${title}</button>`).join('')}</div><div class="toolbar"><button id="prev" aria-label="前一天">‹</button><input aria-label="赛程日期" id="date" type="date" value="${date}"><button id="next" aria-label="后一天">›</button><button id="today">今天</button></div><div class="chips" ${prefs.scheduleScope==='national'?'hidden':''}><button data-league="all" class="${prefs.league==='all'?'active':''}">全部</button>${enabledLeagues({...prefs,league:'all'}).filter(l=>!isNational(l[0])).map(l=>`<button data-league="${l[0]}" class="${prefs.league===l[0]?'active':''}">${l[1]}</button>`).join('')}</div><div class="schedule-filters" role="group" aria-label="赛程筛选">${scheduleFilter('national-toggle','国家队比赛',prefs.national,'national')}${scheduleFilter('live','进行中',prefs.live)}${scheduleFilter('only','只看关注',prefs.onlyFavorites)}${scheduleFilter('both','双方都关注',prefs.onlyBothFavorites)}</div><p id="schedule-window" class="source muted"></p><section id="matches"></section>`;
  document.querySelectorAll('[data-schedule-scope]').forEach(b=>b.onclick=()=>{prefs.scheduleScope=b.dataset.scheduleScope;prefs.league='all';if(prefs.scheduleScope==='national')prefs.national=true;save();renderSchedule();refresh();});
  $('#prev').onclick=()=>changeDate(shiftDay(date,-1));$('#next').onclick=()=>changeDate(shiftDay(date,1));$('#today').onclick=()=>changeDate(dayKey(Date.now()));$('#date').onchange=e=>{if(e.target.value)changeDate(e.target.value);};
  document.querySelectorAll('[data-league]').forEach(b=>b.onclick=()=>{prefs.league=b.dataset.league;save();renderSchedule();refresh();});
  $('#national-toggle').onchange=e=>{prefs.national=e.target.checked;if(!prefs.national&&prefs.scheduleScope==='national')prefs.scheduleScope='club';save();renderSchedule();refresh();};for(const [id,key,other,otherKey] of [['only','onlyFavorites','both','onlyBothFavorites'],['both','onlyBothFavorites','only','onlyFavorites']]){
   $('#'+id).onchange=e=>{
+   const wasUpcoming=nextBothMode();
    prefs[key]=e.target.checked;
    if(prefs[key])$('#'+other).checked=prefs[otherKey]=false;
    save();renderMatches();
+   if(wasUpcoming!==nextBothMode())refresh();
   };
- }$('#live').onchange=e=>{prefs.live=e.target.checked;save();renderMatches();};renderMatches();
+ }
+ $('#live').onchange=e=>{
+  prefs.live=e.target.checked;
+  save();renderMatches();
+  if(prefs.onlyBothFavorites)refresh();
+ };
+ renderMatches();
 }
 function scoreURL(id,day){return 'https://site.api.espn.com/apis/site/v2/sports/soccer/'+id+'/scoreboard?dates='+day.replaceAll('-','')+'&limit=100';}
 function cachedSchedule(){const result=[];for(const l of enabledLeagues(prefs))for(let i=date===dayKey(Date.now())?-3:-1;i<7;i++){const item=peek(scoreURL(l[0],shiftDay(date,i)));if(item)try{result.push(...schedule(item.value,l[0]).map(m=>({...m,stale:true})));}catch{}}return select(result).filter(m=>inScheduleWindow(m,date));}
@@ -82,10 +90,27 @@ function matchCard(m){
  </article>`;
 }
 function teamFromMatch(side,league){return {Id:side.id,Name:side.name,Logo:side.logo,League:league};}
+const nextBothMode=()=>prefs.onlyBothFavorites&&!prefs.live;
+const followedTeamIds=()=>[prefs.primaryTeam,...prefs.favorites].filter(Boolean);
+function upcomingBothMatches(){
+ const from=Math.max(Date.now(),Date.parse(date+'T00:00:00+08:00'));
+ const allowed=new Set(enabledLeagues(prefs).map(([id])=>id));
+ const entries=followedTeamIds().flatMap(id=>{
+  const item=peek(teamScheduleURL(id));
+  if(!item)return [];
+  try{return upcomingTeamMatches(item.value,id,from);}catch{return [];}
+ });
+ const near=matches.filter(m=>m.state==='pre'&&m.status==='未开始'&&
+  (m.timeValid?m.time>=from:dayKey(m.time)>=dayKey(from)));
+ return select([...entries,...near].filter(m=>allowed.has(m.league)),prefs).slice(0,10);
+}
 function renderMatches(){
  if(page!=='schedule')return;
- for(const m of matches)m.round ||=cachedRound(m)?.round||'';
- const list=select(matches,prefs).filter(m=>!pendingToday||dayKey(m.time)>=date);
+ const upcoming=nextBothMode(),note=$('#schedule-window');
+ note.hidden=!upcoming&&date!==dayKey(Date.now());
+ note.textContent=upcoming?'双方都关注 · 最近 10 场待开赛 · 北京时间':'按北京时间保留今天及前两天的完场比赛';
+ const list=upcoming?upcomingBothMatches():select(matches,prefs).filter(m=>!pendingToday||dayKey(m.time)>=date);
+ for(const m of list)m.round ||=cachedRound(m)?.round||'';
  let last='',anchored=false;
  const noToday='<h3 class="section-date">今天</h3><p class="muted">今天暂无符合条件的比赛</p>';
  const start='<div class="today-future"><div id="today-anchor"></div>';
@@ -94,31 +119,32 @@ function renderMatches(){
   const heading=last===day?'':`<h3 class="section-date">${day===dayKey(Date.now())?'今天 · ':''}${day}</h3>`;
   last=day;
   let anchor='';
-  if(followToday&&!anchored&&day>=date){anchored=true;anchor=start+(day>date?noToday:'');}
+  if(!upcoming&&followToday&&!anchored&&day>=date){anchored=true;anchor=start+(day>date?noToday:'');}
   return anchor+heading+matchCard(m);
  }).join('');
  if(!markup){
   const count=prefs.favorites.length+(prefs.primaryTeam?1:0);
   const message=prefs.onlyBothFavorites&&count<2?'至少关注两支球队才能筛选双方都关注的比赛':
-   prefs.onlyFavorites&&!count?'先去「关注」添加球队':'当前条件下暂无比赛';
+   prefs.onlyFavorites&&!count?'先去「关注」添加球队':upcoming?'暂无符合条件的后续比赛':'当前条件下暂无比赛';
   markup=`<p class="empty">${message}</p>`;
  }
  if(anchored)markup+='</div>';
- if(followToday&&!anchored)markup+=start+noToday+'</div>';
+ if(!upcoming&&followToday&&!anchored)markup+=start+noToday+'</div>';
  const target=$('#matches');
+ target._visibleMatches=list;
  if(target._matchMarkup===markup)return;
  const visible=[...target.querySelectorAll('[data-match]')].find(el=>el.getBoundingClientRect().bottom>0);
  const key=visible?.dataset.match,top=visible?.getBoundingClientRect().top;
  target._matchMarkup=markup;
  target.innerHTML=markup;
- if(key&&!pendingToday){
+ if(key&&(!pendingToday||upcoming)){
   const replacement=target.querySelector('[data-match="'+key+'"]');
   if(replacement)window.scrollBy(0,replacement.getBoundingClientRect().top-top);
  }
  target.onclick=e=>{
   const card=e.target.closest('[data-match]');
   if(!card)return;
-  const m=matches.find(m=>m.id===card.dataset.match);
+  const m=target._visibleMatches.find(m=>m.id===card.dataset.match);
   if(!m)return;
   const side=e.target.closest('[data-team-side]')?.dataset.teamSide;
   if(side)info.localTeam(teamFromMatch(m[side],m.league));
@@ -146,11 +172,35 @@ async function loadLeague(id,signal,force,publish){
  return {data:select(data),stale};
 }
 async function leagueBoard(id,signal,force=false){const fid=leagues.find(l=>l[0]===id)?.[2];if(!fid)throw Error('该赛事暂无对应榜单');const r=await cached('https://www.fotmob.com/api/data/leagues?id='+fid,300000,signal,force);return {...board(r.value,fid),stale:r.stale,time:r.time};}
+async function refreshUpcomingBoth(signal,force){
+ const ids=followedTeamIds();
+ if(ids.length<2){$('#notice').textContent='';return;}
+ let index=0,stale=false;
+ renderMatches();
+ if(!upcomingBothMatches().length)$('#notice').textContent='正在读取关注球队的赛程…';
+ await Promise.all(Array.from({length:Math.min(3,ids.length)},async()=>{
+  while(index<ids.length&&!signal.aborted){
+   const id=ids[index++];
+   try{
+    const r=await cached(teamScheduleURL(id),3600000,signal,force);
+    stale ||=r.stale;
+    if(!signal.aborted)renderMatches();
+   }catch(e){if(!signal.aborted)stale=true;}
+  }
+ }));
+ if(signal.aborted)return;
+ const list=upcomingBothMatches();
+ $('#notice').textContent=stale?(list.length?'部分球队赛程暂未更新':'部分球队赛程暂时连不上，可点刷新重试'):'已更新关注球队赛程';
+ void enrichRounds(list,signal,force).then(()=>{if(!signal.aborted)renderMatches();});
+ if(currentMatch&&$('#detail').open)void loadDetail();
+}
 async function refresh(force=false){
  clearTimeout(timer);if(!active||document.hidden)return;if(!['schedule','boards'].includes(page)){ $('#notice').textContent=page==='discover'?'中文足球资讯 · 点击标题阅读原文':page==='favorites'?'关注内容保存在此手机':'偏好保存在此手机';return;}
  if(page==='schedule'&&followToday&&date!==dayKey(Date.now())){date=dayKey(Date.now());pendingToday=true;matches=[];renderSchedule();}
  controller?.abort();controller=new AbortController();const signal=controller.signal,seq=++sequence;if(page==='schedule'&&!matches.length)$('#notice').textContent='正在读取赛程…';
- try{if(page==='boards'){await info.loadBoard(signal,force);}else{const preview=cachedSchedule();if(preview.length){matches=preview;renderMatches();}const enabled=enabledLeagues(prefs);let index=0,fail=0,stale=0;const result=[];
+ try{if(page==='boards'){await info.loadBoard(signal,force);}else if(nextBothMode()){
+  await refreshUpcomingBoth(signal,force);
+ }else{const preview=cachedSchedule();if(preview.length){matches=preview;renderMatches();}const enabled=enabledLeagues(prefs);let index=0,fail=0,stale=0;const result=[];
  await Promise.all(Array.from({length:3},async()=>{while(index<enabled.length){const l=enabled[index++];try{const r=await loadLeague(l[0],signal,force,(day,subset)=>{
   if(signal.aborted||seq!==sequence)return;
   matches=select([...matches.filter(m=>m.league!==l[0]||new Date(m.time).toISOString().slice(0,10)!==day),...subset]);
@@ -229,6 +279,7 @@ function renderTeamPicker(target){
   save();
   fill();
   renderMatches();
+  if(page==='schedule'&&nextBothMode())refresh();
  };
  fill();
 }

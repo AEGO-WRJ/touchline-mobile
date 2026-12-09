@@ -2,7 +2,7 @@ import {isGoalEvent,mountEvents} from './match-events.mjs';
 import {mountMatchData} from './match-data.mjs';
 import {createNews} from './news.mjs';
 import {cached,request,native} from './transport.mjs';
-import {leagues,scheduleLeagues,dayKey,leaders,normalize,followsTeam,upcomingTeamMatches} from './domain.mjs';
+import {leagues,scheduleLeagues,dayKey,leaders,normalize,followsTeam,teamScheduleURL,upcomingTeamMatches} from './domain.mjs';
 import {validId,textValue,label,eventLabel,teamProfile,playerProfile,matchContext,competition} from './info-model.mjs';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const empty=text=>`<p class="empty">${esc(text||'数据源暂未提供')}</p>`;
@@ -132,8 +132,7 @@ export function createInfo({catalog,name,crest,prefs,save,openMatch,refresh,subs
    let result,fixtures;
    if(validId(t.Id)){
     try{
-     const url='https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/'+t.Id+'/schedule?fixture=true';
-     result=await cached(url,3600000,signal,force);
+     result=await cached(teamScheduleURL(t.Id),3600000,signal,force);
      fixtures=upcomingTeamMatches(result.value,t.Id);
     }catch(error){
      if(signal.aborted)return;
