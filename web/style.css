@@ -75,3 +75,25 @@ body[data-page=schedule] header{position:sticky;top:0;z-index:4;background:var(-
 .detail-sync-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .detail-sync-row p{margin:0}
 .detail-sync-row button{padding:4px 10px;min-width:44px;min-height:44px}
+.schedule-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:540px){.schedule-filters{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.match{cursor:pointer}
+.match .match-team,.match .match-score{
+ width:100%;min-width:0;border:0;background:transparent;padding:6px 2px;text-align:center;
+}
+.match .match-team{min-height:70px;justify-content:center;overflow-wrap:anywhere}
+.match .match-score small{display:block}
+.match .match-team:active,.match .match-score:active{background:var(--selected)}
+.team-agenda-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:16px 0 6px}
+.team-agenda-heading h3{margin:0}
+.team-agenda-heading button{font-size:12px}
+.team-agenda-day{margin:12px 0}
+.team-agenda-day h4{color:var(--muted);font-size:12px;margin:14px 0 7px}
+.team-fixture{
+ width:100%;display:flex;align-items:center;gap:10px;padding:10px;text-align:left;
+ background:var(--card);border:1px solid var(--line);border-radius:12px;margin:6px 0;
+}
+.team-fixture-time{width:49px;flex:none;font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent)}
+.team-fixture .crest{width:27px;height:27px;flex:none}
+.team-fixture-opponent{min-width:0;flex:1;overflow-wrap:anywhere}
+.team-fixture-opponent small{display:block;margin-top:3px;font-size:12px}

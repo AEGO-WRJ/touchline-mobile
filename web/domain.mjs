@@ -15,15 +15,40 @@ export function inScheduleWindow(match,date,now=Date.now()){
 }
 export function move(ids,id,offset){const result=[...ids],i=result.indexOf(id),j=i+Math.sign(offset);if(i>=0&&j>=0&&j<result.length){result.splice(i,1);result.splice(j,0,id);}return result;}
 export const followsTeam=(prefs,id)=>prefs.primaryTeam===id||!!prefs.favorites?.includes(id);
-export function select(matches,p={}){return [...new Map(matches.filter(m=>(p.scheduleScope!=='club'||!isNational(m.league))&&(p.scheduleScope!=='national'||isNational(m.league))&&(!isNational(m.league)||p.national!==false)&&(!p.league||p.league==='all'||p.league===m.league||(p.league==='national'&&isNational(m.league)))&&(!p.live||m.state==='in')&&(!p.onlyFavorites||[m.home.id,m.away.id].some(id=>followsTeam(p,id)))).map(m=>[m.id,m])).values()].sort((a,b)=>a.time-b.time||a.id.localeCompare(b.id));}
-export function schedule(root,league){
+export function select(matches,p={}){
+ const filtered=matches.filter(m=>{
+  const national=isNational(m.league);
+  if((p.scheduleScope==='club'&&national)||(p.scheduleScope==='national'&&!national)||(national&&p.national===false))return false;
+  if(p.league&&p.league!=='all'&&p.league!==m.league&&!(p.league==='national'&&national))return false;
+  if(p.live&&m.state!=='in')return false;
+  if(p.onlyBothFavorites)return followsTeam(p,m.home.id)&&followsTeam(p,m.away.id);
+  return !p.onlyFavorites||followsTeam(p,m.home.id)||followsTeam(p,m.away.id);
+ });
+ return [...new Map(filtered.map(m=>[m.id,m])).values()].sort((a,b)=>a.time-b.time||a.id.localeCompare(b.id));
+}
+export function schedule(root,league,limitNational=true){
  if(!Array.isArray(root.events))throw Error('赛程暂不可用');
  return root.events.flatMap(e=>{const c=e.competitions?.[0],h=c?.competitors?.find(x=>x.homeAway==='home'),a=c?.competitors?.find(x=>x.homeAway==='away');if(!h||!a||!e.id||!Number.isFinite(Date.parse(e.date)))return [];
- if(isNational(league)&&![h,a].some(x=>nationalNames[x.team.displayName]))return [];
- const st=c.status||e.status||{},type=st.type||{},side=x=>({id:String(x.id||x.team.id),name:x.team.displayName,logo:x.team.logo||`https://a.espncdn.com/i/teamlogos/soccer/500/${x.team.id}.png`,score:String(x.score?.displayValue??x.score?.value??x.score??''),stats:x.statistics||[]});
+ if(limitNational&&isNational(league)&&![h,a].some(x=>nationalNames[x.team.displayName]))return [];
+ const st=c.status||e.status||{},type=st.type||{},side=x=>({id:String(x.id||x.team.id),name:x.team.displayName,logo:x.team.logo||x.team.logos?.[0]?.href||`https://a.espncdn.com/i/teamlogos/soccer/500/${x.team.id}.png`,score:String(x.score?.displayValue??x.score?.value??x.score??''),stats:x.statistics||[]});
  const labels={STATUS_POSTPONED:'延期',STATUS_CANCELED:'取消',STATUS_SUSPENDED:'中断',STATUS_ABANDONED:'腰斩',STATUS_HALFTIME:'中场',STATUS_FINAL_PEN:'点球结束',STATUS_FINAL_AET:'加时结束'};
  return [{id:String(e.id),league,time:Date.parse(e.date),home:side(h),away:side(a),state:type.state,status:labels[type.name]||(type.state==='post'?'已结束':type.state==='in'?st.displayClock||'进行中':'未开始'),venue:c.venue?.fullName||'',events:c.details||[],timeValid:c.timeValid!==false}];});
 }
+export function upcomingTeamMatches(root,teamId,now=Date.now()){
+ if(String(root.team?.id)!==String(teamId)||!Array.isArray(root.events))throw Error('球队赛程不匹配');
+ const list=root.events.flatMap(event=>{
+  const league=event.league?.slug;
+  if(!/^[a-z0-9._-]+$/i.test(league||'')||!/^\d+$/.test(String(event.id)))return [];
+  const c=event.competitions?.[0],status=(c?.status||event.status)?.type;
+  if(status?.completed||/POSTPONED|CANCEL|ABANDON|SUSPEN/i.test(status?.name||''))return [];
+  return schedule({events:[event]},league,false).filter(m=>m.state==='pre'&&
+   (m.timeValid?m.time>=now:dayKey(m.time)>=dayKey(now))&&[m.home.id,m.away.id].includes(String(teamId))).map(m=>({
+   ...m,competitionName:event.league.shortName||event.league.name,neutralSite:c.neutralSite===true
+  }));
+ });
+ return select(list);
+}
+
 export function board(root,id){
  if(String(root.details?.id)!==String(id)||!root.details?.selectedSeason)throw Error('榜单赛事或赛季不匹配');
  const groups=[];function table(data){if(data?.table?.all?.length)groups.push({name:({Eastern:'东区',Western:'西区','Supporters Shield':'总榜（支持者盾）'})[data.leagueName]||data.leagueName,rows:data.table.all});for(const t of data?.tables||[])table(t);}for(const t of root.table||[])table(t.data);
